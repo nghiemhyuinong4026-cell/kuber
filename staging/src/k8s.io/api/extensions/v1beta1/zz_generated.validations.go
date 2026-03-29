@@ -25,14 +25,12 @@ import (
 	context "context"
 	fmt "fmt"
 
-	corev1 "k8s.io/api/core/v1"
 	equality "k8s.io/apimachinery/pkg/api/equality"
 	operation "k8s.io/apimachinery/pkg/api/operation"
 	safe "k8s.io/apimachinery/pkg/api/safe"
 	validate "k8s.io/apimachinery/pkg/api/validate"
 	runtime "k8s.io/apimachinery/pkg/runtime"
 	field "k8s.io/apimachinery/pkg/util/validation/field"
-	v1 "k8s.io/kubernetes/pkg/apis/core/v1"
 )
 
 func init() { localSchemeBuilder.Register(RegisterValidations) }
@@ -40,35 +38,11 @@ func init() { localSchemeBuilder.Register(RegisterValidations) }
 // RegisterValidations adds validation functions to the given scheme.
 // Public to allow building arbitrary schemes.
 func RegisterValidations(scheme *runtime.Scheme) error {
-	// type DaemonSet
-	scheme.AddValidationFunc((*DaemonSet)(nil), func(ctx context.Context, op operation.Operation, obj, oldObj interface{}) field.ErrorList {
-		switch op.Request.SubresourcePath() {
-		case "/":
-			return Validate_DaemonSet(ctx, op, nil /* fldPath */, obj.(*DaemonSet), safe.Cast[*DaemonSet](oldObj))
-		}
-		return field.ErrorList{field.InternalError(nil, fmt.Errorf("no validation found for %T, subresource: %v", obj, op.Request.SubresourcePath()))}
-	})
-	// type Deployment
-	scheme.AddValidationFunc((*Deployment)(nil), func(ctx context.Context, op operation.Operation, obj, oldObj interface{}) field.ErrorList {
-		switch op.Request.SubresourcePath() {
-		case "/":
-			return Validate_Deployment(ctx, op, nil /* fldPath */, obj.(*Deployment), safe.Cast[*Deployment](oldObj))
-		}
-		return field.ErrorList{field.InternalError(nil, fmt.Errorf("no validation found for %T, subresource: %v", obj, op.Request.SubresourcePath()))}
-	})
 	// type NetworkPolicy
 	scheme.AddValidationFunc((*NetworkPolicy)(nil), func(ctx context.Context, op operation.Operation, obj, oldObj interface{}) field.ErrorList {
 		switch op.Request.SubresourcePath() {
 		case "/":
 			return Validate_NetworkPolicy(ctx, op, nil /* fldPath */, obj.(*NetworkPolicy), safe.Cast[*NetworkPolicy](oldObj))
-		}
-		return field.ErrorList{field.InternalError(nil, fmt.Errorf("no validation found for %T, subresource: %v", obj, op.Request.SubresourcePath()))}
-	})
-	// type ReplicaSet
-	scheme.AddValidationFunc((*ReplicaSet)(nil), func(ctx context.Context, op operation.Operation, obj, oldObj interface{}) field.ErrorList {
-		switch op.Request.SubresourcePath() {
-		case "/":
-			return Validate_ReplicaSet(ctx, op, nil /* fldPath */, obj.(*ReplicaSet), safe.Cast[*ReplicaSet](oldObj))
 		}
 		return field.ErrorList{field.InternalError(nil, fmt.Errorf("no validation found for %T, subresource: %v", obj, op.Request.SubresourcePath()))}
 	})
@@ -81,101 +55,6 @@ func RegisterValidations(scheme *runtime.Scheme) error {
 		return field.ErrorList{field.InternalError(nil, fmt.Errorf("no validation found for %T, subresource: %v", obj, op.Request.SubresourcePath()))}
 	})
 	return nil
-}
-
-// Validate_DaemonSet validates an instance of DaemonSet according
-// to declarative validation rules in the API schema.
-func Validate_DaemonSet(ctx context.Context, op operation.Operation, fldPath *field.Path, obj, oldObj *DaemonSet) (errs field.ErrorList) {
-	// field DaemonSet.TypeMeta has no validation
-	// field DaemonSet.ObjectMeta has no validation
-
-	// field DaemonSet.Spec
-	errs = append(errs,
-		func(fldPath *field.Path, obj, oldObj *DaemonSetSpec, oldValueCorrelated bool) (errs field.ErrorList) {
-			// don't revalidate unchanged data
-			if oldValueCorrelated && op.Type == operation.Update && equality.Semantic.DeepEqual(obj, oldObj) {
-				return nil
-			}
-			// call the type's validation function
-			errs = append(errs, Validate_DaemonSetSpec(ctx, op, fldPath, obj, oldObj)...)
-			return
-		}(fldPath.Child("spec"), &obj.Spec, safe.Field(oldObj, func(oldObj *DaemonSet) *DaemonSetSpec { return &oldObj.Spec }), oldObj != nil)...)
-
-	// field DaemonSet.Status has no validation
-	return errs
-}
-
-// Validate_DaemonSetSpec validates an instance of DaemonSetSpec according
-// to declarative validation rules in the API schema.
-func Validate_DaemonSetSpec(ctx context.Context, op operation.Operation, fldPath *field.Path, obj, oldObj *DaemonSetSpec) (errs field.ErrorList) {
-	// field DaemonSetSpec.Selector has no validation
-
-	// field DaemonSetSpec.Template
-	errs = append(errs,
-		func(fldPath *field.Path, obj, oldObj *corev1.PodTemplateSpec, oldValueCorrelated bool) (errs field.ErrorList) {
-			// don't revalidate unchanged data
-			if oldValueCorrelated && op.Type == operation.Update && equality.Semantic.DeepEqual(obj, oldObj) {
-				return nil
-			}
-			// call the type's validation function
-			errs = append(errs, v1.Validate_PodTemplateSpec(ctx, op, fldPath, obj, oldObj)...)
-			return
-		}(fldPath.Child("template"), &obj.Template, safe.Field(oldObj, func(oldObj *DaemonSetSpec) *corev1.PodTemplateSpec { return &oldObj.Template }), oldObj != nil)...)
-
-	// field DaemonSetSpec.UpdateStrategy has no validation
-	// field DaemonSetSpec.MinReadySeconds has no validation
-	// field DaemonSetSpec.TemplateGeneration has no validation
-	// field DaemonSetSpec.RevisionHistoryLimit has no validation
-	return errs
-}
-
-// Validate_Deployment validates an instance of Deployment according
-// to declarative validation rules in the API schema.
-func Validate_Deployment(ctx context.Context, op operation.Operation, fldPath *field.Path, obj, oldObj *Deployment) (errs field.ErrorList) {
-	// field Deployment.TypeMeta has no validation
-	// field Deployment.ObjectMeta has no validation
-
-	// field Deployment.Spec
-	errs = append(errs,
-		func(fldPath *field.Path, obj, oldObj *DeploymentSpec, oldValueCorrelated bool) (errs field.ErrorList) {
-			// don't revalidate unchanged data
-			if oldValueCorrelated && op.Type == operation.Update && equality.Semantic.DeepEqual(obj, oldObj) {
-				return nil
-			}
-			// call the type's validation function
-			errs = append(errs, Validate_DeploymentSpec(ctx, op, fldPath, obj, oldObj)...)
-			return
-		}(fldPath.Child("spec"), &obj.Spec, safe.Field(oldObj, func(oldObj *Deployment) *DeploymentSpec { return &oldObj.Spec }), oldObj != nil)...)
-
-	// field Deployment.Status has no validation
-	return errs
-}
-
-// Validate_DeploymentSpec validates an instance of DeploymentSpec according
-// to declarative validation rules in the API schema.
-func Validate_DeploymentSpec(ctx context.Context, op operation.Operation, fldPath *field.Path, obj, oldObj *DeploymentSpec) (errs field.ErrorList) {
-	// field DeploymentSpec.Replicas has no validation
-	// field DeploymentSpec.Selector has no validation
-
-	// field DeploymentSpec.Template
-	errs = append(errs,
-		func(fldPath *field.Path, obj, oldObj *corev1.PodTemplateSpec, oldValueCorrelated bool) (errs field.ErrorList) {
-			// don't revalidate unchanged data
-			if oldValueCorrelated && op.Type == operation.Update && equality.Semantic.DeepEqual(obj, oldObj) {
-				return nil
-			}
-			// call the type's validation function
-			errs = append(errs, v1.Validate_PodTemplateSpec(ctx, op, fldPath, obj, oldObj)...)
-			return
-		}(fldPath.Child("template"), &obj.Template, safe.Field(oldObj, func(oldObj *DeploymentSpec) *corev1.PodTemplateSpec { return &oldObj.Template }), oldObj != nil)...)
-
-	// field DeploymentSpec.Strategy has no validation
-	// field DeploymentSpec.MinReadySeconds has no validation
-	// field DeploymentSpec.RevisionHistoryLimit has no validation
-	// field DeploymentSpec.Paused has no validation
-	// field DeploymentSpec.RollbackTo has no validation
-	// field DeploymentSpec.ProgressDeadlineSeconds has no validation
-	return errs
 }
 
 // Validate_IPBlock validates an instance of IPBlock according
@@ -356,50 +235,6 @@ func Validate_NetworkPolicySpec(ctx context.Context, op operation.Operation, fld
 		}(fldPath.Child("egress"), obj.Egress, safe.Field(oldObj, func(oldObj *NetworkPolicySpec) []NetworkPolicyEgressRule { return oldObj.Egress }), oldObj != nil)...)
 
 	// field NetworkPolicySpec.PolicyTypes has no validation
-	return errs
-}
-
-// Validate_ReplicaSet validates an instance of ReplicaSet according
-// to declarative validation rules in the API schema.
-func Validate_ReplicaSet(ctx context.Context, op operation.Operation, fldPath *field.Path, obj, oldObj *ReplicaSet) (errs field.ErrorList) {
-	// field ReplicaSet.TypeMeta has no validation
-	// field ReplicaSet.ObjectMeta has no validation
-
-	// field ReplicaSet.Spec
-	errs = append(errs,
-		func(fldPath *field.Path, obj, oldObj *ReplicaSetSpec, oldValueCorrelated bool) (errs field.ErrorList) {
-			// don't revalidate unchanged data
-			if oldValueCorrelated && op.Type == operation.Update && equality.Semantic.DeepEqual(obj, oldObj) {
-				return nil
-			}
-			// call the type's validation function
-			errs = append(errs, Validate_ReplicaSetSpec(ctx, op, fldPath, obj, oldObj)...)
-			return
-		}(fldPath.Child("spec"), &obj.Spec, safe.Field(oldObj, func(oldObj *ReplicaSet) *ReplicaSetSpec { return &oldObj.Spec }), oldObj != nil)...)
-
-	// field ReplicaSet.Status has no validation
-	return errs
-}
-
-// Validate_ReplicaSetSpec validates an instance of ReplicaSetSpec according
-// to declarative validation rules in the API schema.
-func Validate_ReplicaSetSpec(ctx context.Context, op operation.Operation, fldPath *field.Path, obj, oldObj *ReplicaSetSpec) (errs field.ErrorList) {
-	// field ReplicaSetSpec.Replicas has no validation
-	// field ReplicaSetSpec.MinReadySeconds has no validation
-	// field ReplicaSetSpec.Selector has no validation
-
-	// field ReplicaSetSpec.Template
-	errs = append(errs,
-		func(fldPath *field.Path, obj, oldObj *corev1.PodTemplateSpec, oldValueCorrelated bool) (errs field.ErrorList) {
-			// don't revalidate unchanged data
-			if oldValueCorrelated && op.Type == operation.Update && equality.Semantic.DeepEqual(obj, oldObj) {
-				return nil
-			}
-			// call the type's validation function
-			errs = append(errs, v1.Validate_PodTemplateSpec(ctx, op, fldPath, obj, oldObj)...)
-			return
-		}(fldPath.Child("template"), &obj.Template, safe.Field(oldObj, func(oldObj *ReplicaSetSpec) *corev1.PodTemplateSpec { return &oldObj.Template }), oldObj != nil)...)
-
 	return errs
 }
 
