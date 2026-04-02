@@ -496,6 +496,10 @@ type EnqueueExtensions interface {
 // PreFilterExtensions is an interface that is included in plugins that allow specifying
 // callbacks to make incremental updates to its supposedly pre-calculated
 // state.
+// Note: In some contexts (e.g., preemption), NodeInfo might not be mutated
+// for remote nodes that are only affected by cross-node victims. Plugins that
+// read NodeInfo directly during Filter (rather than CycleState) will observe
+// stale state for those nodes.
 type PreFilterExtensions interface {
 	// AddPod is called by the framework while trying to evaluate the impact
 	// of adding podToAdd to the node while scheduling podToSchedule.
