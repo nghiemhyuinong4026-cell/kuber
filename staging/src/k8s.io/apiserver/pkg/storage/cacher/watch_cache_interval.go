@@ -22,6 +22,7 @@ import (
 	"sync"
 
 	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/apiserver/pkg/storage"
 	"k8s.io/apiserver/pkg/storage/cacher/store"
 )
 
@@ -133,11 +134,27 @@ func (s sortableWatchCacheEvents) Swap(i, j int) {
 	s[i], s[j] = s[j], s[i]
 }
 
+// listFromStore retrieves items from the store using an indexed lookup if
+// matchValues are available, otherwise falls back to a full List().
+// This is prefiltering only, callers must still apply full predicate
+// matching downstream.
+func listFromStore(indexer store.Indexer, key string, matchValues []storage.MatchValue) ([]interface{}, error) {
+	for _, matchValue := range matchValues {
+		if result, err := indexer.ByIndex(matchValue.IndexName, matchValue.Value); err == nil {
+			return filterPrefixAndOrder(key, result)
+		}
+	}
+	return indexer.List(), nil
+}
+
 // newCacheIntervalFromStore is meant to handle the case of rv=0, such that the events
 // returned by Next() need to be events from a List() done on the underlying store of
 // the watch cache.
 // The items returned in the interval will be sorted by Key.
-func newCacheIntervalFromStore(resourceVersion uint64, indexer store.Indexer, key string, matchesSingle bool) (*watchCacheInterval, error) {
+// When matchValues are provided, the function attempts an indexed lookup
+// (ByIndex) before falling back to a full List(), mirroring the index path
+// in watchCache.listLatestRV.
+func newCacheIntervalFromStore(resourceVersion uint64, indexer store.Indexer, key string, matchesSingle bool, matchValues []storage.MatchValue) (*watchCacheInterval, error) {
 	buffer := &watchCacheIntervalBuffer{}
 	var allItems []interface{}
 	if matchesSingle {
@@ -150,7 +167,11 @@ func newCacheIntervalFromStore(resourceVersion uint64, indexer store.Indexer, ke
 			allItems = append(allItems, item)
 		}
 	} else {
-		allItems = indexer.List()
+		var err error
+		allItems, err = listFromStore(indexer, key, matchValues)
+		if err != nil {
+			return nil, err
+		}
 	}
 	buffer.buffer = make([]*watchCacheEvent, len(allItems))
 	for i, item := range allItems {
