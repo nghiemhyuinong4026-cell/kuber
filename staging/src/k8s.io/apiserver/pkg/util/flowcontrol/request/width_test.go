@@ -87,7 +87,7 @@ func TestWorkEstimator(t *testing.T) {
 			initialSeatsExpected: 40,
 		},
 		{
-			name:       "request verb is list, resource version 1, expect seats capped by cache",
+			name:       "request verb is list, resource version 1, expect read 7MB from cache",
 			requestURI: "http://server/apis/foo.bar/v1/events?resourceVersion=1",
 			requestInfo: &apirequest.RequestInfo{
 				Verb:     "list",
@@ -96,7 +96,7 @@ func TestWorkEstimator(t *testing.T) {
 			},
 			stats:                storage.Stats{ObjectCount: 699, EstimatedAverageObjectSizeBytes: 10_000},
 			maxSeats:             100,
-			initialSeatsExpected: 10,
+			initialSeatsExpected: 70,
 		},
 		{
 			name:       "request verb is list, resource version 1, expect read 7MB read from cache",
@@ -159,7 +159,7 @@ func TestWorkEstimator(t *testing.T) {
 			initialSeatsExpected: 40,
 		},
 		{
-			name:       "request verb is list, resource version is zero, limit 299, expect seats capped by cache",
+			name:       "request verb is list, resource version is zero, limit 299, expect read 3MB from cache",
 			requestURI: "http://server/apis/foo.bar/v1/events?limit=299&resourceVersion=0",
 			requestInfo: &apirequest.RequestInfo{
 				Verb:     "list",
@@ -168,7 +168,7 @@ func TestWorkEstimator(t *testing.T) {
 			},
 			stats:                storage.Stats{ObjectCount: 399, EstimatedAverageObjectSizeBytes: 10_000},
 			maxSeats:             100,
-			initialSeatsExpected: 10,
+			initialSeatsExpected: 30,
 		},
 		{
 			name:       "request verb is list, resource version is zero, limit 10, expect read 400KB from cache",
@@ -183,7 +183,7 @@ func TestWorkEstimator(t *testing.T) {
 			initialSeatsExpected: 2,
 		},
 		{
-			name:       "request verb is list, resource version is zero, expect seats capped by cache",
+			name:       "request verb is list, resource version is zero, expect read 8MB from cache",
 			requestURI: "http://server/apis/foo.bar/v1/events?resourceVersion=0",
 			requestInfo: &apirequest.RequestInfo{
 				Verb:     "list",
@@ -192,7 +192,7 @@ func TestWorkEstimator(t *testing.T) {
 			},
 			stats:                storage.Stats{ObjectCount: 799, EstimatedAverageObjectSizeBytes: 10_000},
 			maxSeats:             100,
-			initialSeatsExpected: 10,
+			initialSeatsExpected: 80,
 		},
 		{
 			name:       "request verb is list, resource version is zero, expect read 8MB from cache",
@@ -219,7 +219,7 @@ func TestWorkEstimator(t *testing.T) {
 			initialSeatsExpected: 40,
 		},
 		{
-			name:       "request verb is list, resource version 1, match is NotOlderThan, expect seats capped by cache",
+			name:       "request verb is list, resource version 1, match is NotOlderThan, expect read 8MB from cache",
 			requestURI: "http://server/apis/foo.bar/v1/events?resourceVersion=1&resourceVersionMatch=NotOlderThan",
 			requestInfo: &apirequest.RequestInfo{
 				Verb:     "list",
@@ -228,7 +228,7 @@ func TestWorkEstimator(t *testing.T) {
 			},
 			stats:                storage.Stats{ObjectCount: 799, EstimatedAverageObjectSizeBytes: 10_000},
 			maxSeats:             100,
-			initialSeatsExpected: 10,
+			initialSeatsExpected: 80,
 		},
 		{
 			name:       "request verb is list, resource version 1, match is NotOlderThan, expect read 8 MB from cache",
@@ -450,7 +450,7 @@ func TestWorkEstimator(t *testing.T) {
 			initialSeatsExpected: 15,
 		},
 		{
-			name:       "request verb is list, no object size, resource version 0, limit 499, expect capped by cache",
+			name:       "request verb is list, no object size, resource version 0, limit 499, expect read 1.5MB from cache",
 			requestURI: "http://server/apis/foo.bar/v1/events?resourceVersion=0&limit=499",
 			requestInfo: &apirequest.RequestInfo{
 				Verb:     "list",
@@ -459,7 +459,7 @@ func TestWorkEstimator(t *testing.T) {
 			},
 			stats:                storage.Stats{ObjectCount: 1},
 			maxSeats:             100,
-			initialSeatsExpected: 10,
+			initialSeatsExpected: 15,
 		},
 		{
 			name:       "request verb is list, object count is not found, limit 499, expect min seats",
@@ -525,7 +525,7 @@ func TestWorkEstimator(t *testing.T) {
 			initialSeatsExpected: 2,
 		},
 		{
-			name:       "request verb is list, metadata.name, resource version 0, limit 500, expect seats capped by cache",
+			name:       "request verb is list, metadata.name, resource version 0, limit 500, expect read 1.5MB from cache",
 			requestURI: "http://server/apis/foo.bar/v1/events?fieldSelector=metadata.name%3Dtest&limit=500&resourceVersion=0",
 			requestInfo: &apirequest.RequestInfo{
 				Verb:     "list",
@@ -535,7 +535,7 @@ func TestWorkEstimator(t *testing.T) {
 			},
 			stats:                storage.Stats{ObjectCount: 799, EstimatedAverageObjectSizeBytes: maxObjectSize},
 			maxSeats:             100,
-			initialSeatsExpected: 10,
+			initialSeatsExpected: 15,
 		},
 		{
 			name:       "request verb is list, labelSelector, expect read 8MB from etcd",
@@ -574,7 +574,7 @@ func TestWorkEstimator(t *testing.T) {
 			initialSeatsExpected: 70,
 		},
 		{
-			name:       "request verb is list, labelSelector, resource version 0, expect seats capped cache",
+			name:       "request verb is list, labelSelector, resource version 0, expect read 8MB from cache",
 			requestURI: "http://server/apis/foo.bar/v1/events?resourceVersion=0&labelSelector=app%3Dtest",
 			requestInfo: &apirequest.RequestInfo{
 				Verb:     "list",
@@ -583,7 +583,7 @@ func TestWorkEstimator(t *testing.T) {
 			},
 			stats:                storage.Stats{ObjectCount: 799, EstimatedAverageObjectSizeBytes: 10_000},
 			maxSeats:             100,
-			initialSeatsExpected: 10,
+			initialSeatsExpected: 80,
 		},
 		{
 			name:       "request verb is list, labelSelector, resource version 0, limit 299, expect read 300KB from cache",
@@ -634,7 +634,7 @@ func TestWorkEstimator(t *testing.T) {
 			initialSeatsExpected: 1,
 		},
 		{
-			name:       "request verb is watch, sendInitialEvents is false and RV unset (legacy watch with init events)",
+			name:       "request verb is watch, sendInitialEvents is false and RV unset (watch without init events)",
 			requestURI: "http://server/apis/foo.bar/v1/events?watch=true&sendInitialEvents=false",
 			requestInfo: &apirequest.RequestInfo{
 				Verb:     "watch",
@@ -643,10 +643,10 @@ func TestWorkEstimator(t *testing.T) {
 			},
 			stats:                storage.Stats{ObjectCount: 799, EstimatedAverageObjectSizeBytes: 1_000},
 			maxSeats:             100,
-			initialSeatsExpected: 8,
+			initialSeatsExpected: 1,
 		},
 		{
-			name:       "request verb is watch, sendInitialEvents is false and RV set to 0 (legacy watch with init events)",
+			name:       "request verb is watch, sendInitialEvents is false and RV set to 0 (watch without init events)",
 			requestURI: "http://server/apis/foo.bar/v1/events?watch=true&sendInitialEvents=false&resourceVersion=0",
 			requestInfo: &apirequest.RequestInfo{
 				Verb:     "watch",
@@ -655,7 +655,7 @@ func TestWorkEstimator(t *testing.T) {
 			},
 			stats:                storage.Stats{ObjectCount: 799, EstimatedAverageObjectSizeBytes: 1_000},
 			maxSeats:             100,
-			initialSeatsExpected: 8,
+			initialSeatsExpected: 1,
 		},
 		{
 			name:       "request verb is watch, sendInitialEvents is false and RV set to non-zero (legacy watch without init events))",
@@ -898,7 +898,7 @@ func TestWorkEstimator(t *testing.T) {
 				return test.maxSeats
 			}
 
-			estimator := NewWorkEstimator(statsFn, watchCountsFn, defaultCfg, maxSeatsFn)
+			estimator := NewWorkEstimator(statsFn, watchCountsFn, defaultCfg, maxSeatsFn, nil)
 
 			req, err := http.NewRequest("GET", test.requestURI, nil)
 			if err != nil {

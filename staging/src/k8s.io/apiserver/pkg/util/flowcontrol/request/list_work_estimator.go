@@ -21,7 +21,9 @@ import (
 	"net/http"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apiserver/pkg/endpoints/handlers/negotiation"
 	apirequest "k8s.io/apiserver/pkg/endpoints/request"
 	"k8s.io/apiserver/pkg/features"
 	"k8s.io/apiserver/pkg/storage"
@@ -40,19 +42,21 @@ const (
 	infiniteObjectCount = 1_000_000_000
 )
 
-func newListWorkEstimator(countFn statsGetterFunc, config *WorkEstimatorConfig, maxSeatsFn maxSeatsFunc) *listWorkEstimator {
+func newListWorkEstimator(countFn statsGetterFunc, config *WorkEstimatorConfig, maxSeatsFn maxSeatsFunc, supportedMediaTypes []runtime.SerializerInfo) *listWorkEstimator {
 	estimator := &listWorkEstimator{
-		config:        config,
-		statsGetterFn: countFn,
-		maxSeatsFn:    maxSeatsFn,
+		config:              config,
+		statsGetterFn:       countFn,
+		maxSeatsFn:          maxSeatsFn,
+		supportedMediaTypes: supportedMediaTypes,
 	}
 	return estimator
 }
 
 type listWorkEstimator struct {
-	config        *WorkEstimatorConfig
-	statsGetterFn statsGetterFunc
-	maxSeatsFn    maxSeatsFunc
+	config              *WorkEstimatorConfig
+	statsGetterFn       statsGetterFunc
+	maxSeatsFn          maxSeatsFunc
+	supportedMediaTypes []runtime.SerializerInfo
 }
 
 func (e *listWorkEstimator) estimate(r *http.Request, flowSchemaName, priorityLevelName string) WorkEstimate {
@@ -87,11 +91,15 @@ func (e *listWorkEstimator) estimate(r *http.Request, flowSchemaName, priorityLe
 	}
 
 	// For watch requests we want to set the cost low if they aren't requesting for init events,
-	// either via the explicit SendInitialEvents param or via legacy watches that have RV=0 or unset.
+	// either via the explicit SendInitialEvents param or via legacy watches that have RV=0 or unset
+	// Watch requests that pass this filter (isWatchList) serialize objects incrementally
+	// with bounded memory via the watch protocol.
+	var isWatchList bool
 	if requestInfo.Verb == "watch" {
 		sendInitEvents := listOptions.SendInitialEvents != nil && *listOptions.SendInitialEvents
-		legacyWatch := listOptions.ResourceVersion == "" || listOptions.ResourceVersion == "0"
-		if !sendInitEvents && !legacyWatch {
+		legacyWatch := listOptions.SendInitialEvents == nil && (listOptions.ResourceVersion == "" || listOptions.ResourceVersion == "0")
+		isWatchList = sendInitEvents || legacyWatch
+		if !isWatchList {
 			return WorkEstimate{InitialSeats: e.config.MinimumSeats}
 		}
 	}
@@ -104,7 +112,10 @@ func (e *listWorkEstimator) estimate(r *http.Request, flowSchemaName, priorityLe
 	} else {
 		listFromStorage = result.ShouldDelegate
 	}
-	isListFromCache := requestInfo.Verb == "watch" || !listFromStorage
+	isListFromCache := !listFromStorage
+	usesListCacheCostEstimate := isWatchList || isListFromCache
+
+	isStreamed := isWatchList || (isListFromCache && hasStreamingCollectionEncoding(r, e.supportedMediaTypes))
 
 	stats, err := e.statsGetterFn(key(requestInfo))
 	switch {
@@ -137,9 +148,9 @@ func (e *listWorkEstimator) estimate(r *http.Request, flowSchemaName, priorityLe
 
 	var seats uint64
 	if utilfeature.DefaultFeatureGate.Enabled(features.SizeBasedListCostEstimate) {
-		seats = e.seatsBasedOnObjectSize(stats, listOptions, isListFromCache, matchesSingle)
+		seats = e.seatsBasedOnObjectSize(stats, listOptions, usesListCacheCostEstimate, isStreamed, matchesSingle)
 	} else {
-		seats = e.seatsBasedOnObjectCount(stats, listOptions, isListFromCache, matchesSingle)
+		seats = e.seatsBasedOnObjectCount(stats, listOptions, usesListCacheCostEstimate, matchesSingle)
 	}
 
 	// make sure we never return a seat of zero
@@ -152,7 +163,7 @@ func (e *listWorkEstimator) estimate(r *http.Request, flowSchemaName, priorityLe
 	return WorkEstimate{InitialSeats: seats}
 }
 
-func (e *listWorkEstimator) seatsBasedOnObjectCount(stats storage.Stats, listOptions metav1.ListOptions, isListFromCache bool, matchesSingle bool) uint64 {
+func (e *listWorkEstimator) seatsBasedOnObjectCount(stats storage.Stats, listOptions metav1.ListOptions, usesListCacheCostEstimate bool, matchesSingle bool) uint64 {
 	numStored := stats.ObjectCount
 	limit := numStored
 	if listOptions.Limit > 0 && listOptions.Limit < numStored {
@@ -164,7 +175,7 @@ func (e *listWorkEstimator) seatsBasedOnObjectCount(stats storage.Stats, listOpt
 	switch {
 	case matchesSingle:
 		estimatedObjectsToBeProcessed = 1
-	case isListFromCache:
+	case usesListCacheCostEstimate:
 		// TODO: For resources that implement indexes at the watchcache level,
 		//  we need to adjust the cost accordingly
 		estimatedObjectsToBeProcessed = numStored
@@ -181,7 +192,7 @@ func (e *listWorkEstimator) seatsBasedOnObjectCount(stats storage.Stats, listOpt
 	return uint64(math.Ceil(float64(estimatedObjectsToBeProcessed) / e.config.ObjectsPerSeat))
 }
 
-func (e *listWorkEstimator) seatsBasedOnObjectSize(stats storage.Stats, listOptions metav1.ListOptions, isListFromCache bool, matchesSingle bool) uint64 {
+func (e *listWorkEstimator) seatsBasedOnObjectSize(stats storage.Stats, listOptions metav1.ListOptions, usesListCacheCostEstimate bool, isStreamed bool, matchesSingle bool) uint64 {
 	if stats.EstimatedAverageObjectSizeBytes <= 0 && stats.ObjectCount != 0 {
 		stats.EstimatedAverageObjectSizeBytes = maxObjectSize
 	}
@@ -193,7 +204,7 @@ func (e *listWorkEstimator) seatsBasedOnObjectSize(stats storage.Stats, listOpti
 	switch {
 	case matchesSingle:
 		objectsLoadedInMemory = 1
-	case isListFromCache:
+	case usesListCacheCostEstimate:
 		objectsLoadedInMemory = limited
 	case listOptions.FieldSelector != "" || listOptions.LabelSelector != "":
 		objectsLoadedInMemory = max(limited, stats.ObjectCount/2)
@@ -202,8 +213,7 @@ func (e *listWorkEstimator) seatsBasedOnObjectSize(stats storage.Stats, listOpti
 	}
 
 	memoryUsedAtOnce := objectsLoadedInMemory * stats.EstimatedAverageObjectSizeBytes
-	if isListFromCache {
-		// TODO: Identify if the resource is streamed
+	if isStreamed {
 		memoryUsedAtOnce = min(memoryUsedAtOnce, cacheWithStreamingMaxMemoryUsage)
 	}
 	return uint64(math.Ceil(float64(memoryUsedAtOnce) / bytesPerSeat))
@@ -215,4 +225,18 @@ func key(requestInfo *apirequest.RequestInfo) string {
 		Resource: requestInfo.Resource,
 	}
 	return groupResource.String()
+}
+
+// hasStreamingCollectionEncoding determines whether the negotiated media type
+// for the given request supports streaming collection encoding.
+func hasStreamingCollectionEncoding(r *http.Request, supportedMediaTypes []runtime.SerializerInfo) bool {
+	mediaType, ok := negotiation.NegotiateMediaTypeOptions(
+		r.Header.Get("Accept"),
+		supportedMediaTypes,
+		negotiation.DefaultEndpointRestrictions,
+	)
+	if !ok {
+		return false
+	}
+	return mediaType.Accepted.StreamingCollectionEncoder
 }

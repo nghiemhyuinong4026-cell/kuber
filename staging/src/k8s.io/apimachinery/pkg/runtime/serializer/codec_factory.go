@@ -45,6 +45,7 @@ func newSerializersForScheme(scheme *runtime.Scheme, mf json.MetaFactory, option
 			Serializer:    jsonSerializer,
 			Framer:        json.Framer,
 		},
+		StreamingCollectionEncoder: options.StreamingCollectionsEncodingToJSON,
 	}
 	if options.Pretty {
 		jsonSerializerType.PrettySerializer = json.NewSerializerWithOptions(
@@ -88,6 +89,7 @@ func newSerializersForScheme(scheme *runtime.Scheme, mf json.MetaFactory, option
 				Serializer: protoRawSerializer,
 				Framer:     protobuf.LengthDelimitedFramer,
 			},
+			StreamingCollectionEncoder: options.StreamingCollectionsEncodingToProtobuf,
 		},
 	}
 

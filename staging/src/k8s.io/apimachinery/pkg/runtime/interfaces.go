@@ -162,6 +162,9 @@ type SerializerInfo struct {
 	// StreamSerializer, if set, describes the streaming serialization format
 	// for this media type.
 	StreamSerializer *StreamSerializerInfo
+	// StreamingCollectionEncoder indicates whether Serializer supports
+	// streaming collection encoding.
+	StreamingCollectionEncoder bool
 }
 
 // StreamSerializerInfo contains information about a specific stream serialization format
