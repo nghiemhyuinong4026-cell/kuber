@@ -1056,7 +1056,7 @@
   componentEndpoints:
   - component: kube-controller-manager
     endpoint: /metrics
-- name: client_expiration_renew_errors
+- name: client_expiration_renew_errors_total
   subsystem: certificate_manager
   namespace: kubelet
   help: Counter of certificate renewal errors.
@@ -1137,7 +1137,7 @@
   componentEndpoints:
   - component: kubelet
     endpoint: /metrics
-- name: server_expiration_renew_errors
+- name: server_expiration_renew_errors_total
   subsystem: kubelet
   help: Counter of certificate renewal errors.
   type: Counter
@@ -1292,7 +1292,7 @@
   componentEndpoints:
   - component: kubelet
     endpoint: /metrics
-- name: container_aligned_compute_resources_count
+- name: container_aligned_compute_resources_total
   subsystem: kubelet
   help: Cumulative number of aligned compute resources allocated to containers by
     alignment type.
@@ -1304,7 +1304,7 @@
   componentEndpoints:
   - component: kubelet
     endpoint: /metrics
-- name: container_aligned_compute_resources_failure_count
+- name: container_aligned_compute_resources_failure_total
   subsystem: kubelet
   help: Cumulative number of failures to allocate aligned compute resources to containers
     by alignment type.
@@ -1367,7 +1367,7 @@
   componentEndpoints:
   - component: kubelet
     endpoint: /metrics
-- name: cpu_manager_exclusive_cpu_allocation_count
+- name: cpu_manager_exclusive_cpu_allocated
   subsystem: kubelet
   help: The total number of CPUs exclusively allocated to containers running on this
     node
@@ -1485,7 +1485,7 @@
   componentEndpoints:
   - component: kubelet
     endpoint: /metrics
-- name: evented_pleg_connection_success_count
+- name: evented_pleg_connection_success_total
   subsystem: kubelet
   help: The number of times a streaming client was obtained to receive CRI Events.
   type: Counter
@@ -1776,7 +1776,7 @@
   componentEndpoints:
   - component: kubelet
     endpoint: /metrics
-- name: pleg_discard_events
+- name: pleg_discard_events_total
   subsystem: kubelet
   help: The number of discard events in PLEG.
   type: Counter
@@ -1915,7 +1915,7 @@
   componentEndpoints:
   - component: kubelet
     endpoint: /metrics
-- name: pod_resources_endpoint_errors_get
+- name: pod_resources_endpoint_errors_get_total
   subsystem: kubelet
   help: Number of requests to the PodResource Get endpoint which returned error. Broken
     down by server api version.
@@ -1926,7 +1926,7 @@
   componentEndpoints:
   - component: kubelet
     endpoint: /metrics
-- name: pod_resources_endpoint_errors_get_allocatable
+- name: pod_resources_endpoint_errors_get_allocatable_total
   subsystem: kubelet
   help: Number of requests to the PodResource GetAllocatableResources endpoint which
     returned error. Broken down by server api version.
@@ -1937,7 +1937,7 @@
   componentEndpoints:
   - component: kubelet
     endpoint: /metrics
-- name: pod_resources_endpoint_errors_list
+- name: pod_resources_endpoint_errors_list_total
   subsystem: kubelet
   help: Number of requests to the PodResource List endpoint which returned error.
     Broken down by server api version.
@@ -1948,7 +1948,7 @@
   componentEndpoints:
   - component: kubelet
     endpoint: /metrics
-- name: pod_resources_endpoint_requests_get
+- name: pod_resources_endpoint_requests_get_total
   subsystem: kubelet
   help: Number of requests to the PodResource Get endpoint. Broken down by server
     api version.
@@ -1959,7 +1959,7 @@
   componentEndpoints:
   - component: kubelet
     endpoint: /metrics
-- name: pod_resources_endpoint_requests_get_allocatable
+- name: pod_resources_endpoint_requests_get_allocatable_total
   subsystem: kubelet
   help: Number of requests to the PodResource GetAllocatableResources endpoint. Broken
     down by server api version.
@@ -1970,7 +1970,7 @@
   componentEndpoints:
   - component: kubelet
     endpoint: /metrics
-- name: pod_resources_endpoint_requests_list
+- name: pod_resources_endpoint_requests_list_total
   subsystem: kubelet
   help: Number of requests to the PodResource List endpoint. Broken down by server
     api version.
@@ -2183,7 +2183,7 @@
   componentEndpoints:
   - component: kubelet
     endpoint: /metrics
-- name: preemptions
+- name: preemptions_total
   subsystem: kubelet
   help: Cumulative number of pod preemptions by preemption resource
   type: Counter
@@ -2398,9 +2398,9 @@
   componentEndpoints:
   - component: kubelet
     endpoint: /metrics
-- name: topology_manager_admission_duration_ms
+- name: topology_manager_admission_duration_seconds
   subsystem: kubelet
-  help: Duration in milliseconds to serve a pod admission request.
+  help: Duration in seconds to serve a pod admission request.
   type: Histogram
   stabilityLevel: ALPHA
   buckets:
