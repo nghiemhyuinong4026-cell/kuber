@@ -1266,6 +1266,88 @@ func TestForgetPodGroupMember(t *testing.T) {
 	}
 }
 
+func TestRemoveAssumedPod(t *testing.T) {
+	pod := st.MakePod().Namespace("test-ns").Name("pod-0").UID("uid-0").Obj()
+	assumedPod := st.MakePod().Namespace("test-ns").Name("pod-0").UID("uid-0").Node("node-1").Obj()
+	assumedPodWithPodGroup := st.MakePod().Namespace("test-ns").Name("pod-0").UID("uid-0").Node("node-1").PodGroupName("pg").Obj()
+
+	tests := []struct {
+		name                   string
+		pod                    *v1.Pod
+		isAssumed              bool
+		genericWorkloadEnabled bool
+		expectErr              bool
+	}{
+		{
+			name:      "remove assumed pod",
+			pod:       assumedPod,
+			isAssumed: true,
+		},
+		{
+			name:      "pod is not assumed",
+			pod:       pod,
+			expectErr: true,
+		},
+		{
+			name:      "remove assumed pod group member with GenericWorkload disabled",
+			pod:       assumedPodWithPodGroup,
+			isAssumed: true,
+		},
+		{
+			name:                   "remove assumed pod group member",
+			pod:                    assumedPodWithPodGroup,
+			isAssumed:              true,
+			genericWorkloadEnabled: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logger, ctx := ktesting.NewTestContext(t)
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+
+			cache := newCache(ctx, time.Second, nil, tt.genericWorkloadEnabled)
+
+			if tt.isAssumed {
+				if err := cache.AssumePod(logger, tt.pod); err != nil {
+					t.Fatalf("AssumePod failed: %v", err)
+				}
+			} else {
+				if err := cache.AddPod(logger, tt.pod); err != nil {
+					t.Fatalf("AddPod failed: %v", err)
+				}
+			}
+
+			if tt.pod.Spec.SchedulingGroup != nil {
+				count := len(cache.podGroupStates)
+				if !tt.genericWorkloadEnabled && count == 1 {
+					t.Fatalf("Expected no pod group states to exist in cache, but found %d", count)
+				} else if tt.genericWorkloadEnabled && count == 0 {
+					t.Fatalf("Expected pod group state to exist in cache, but found none")
+				}
+			}
+
+			if err := cache.RemoveAssumedPod(logger, tt.pod); err != nil {
+				if tt.expectErr {
+					return
+				}
+				t.Fatalf("RemoveAssumedPod failed: %v", err)
+			} else if tt.expectErr {
+				t.Fatalf("expected error but got nil")
+			}
+
+			if err := isForgottenFromCache(tt.pod, cache); err != nil {
+				t.Errorf("pod %q not forgotten: %v", tt.pod.Name, err)
+			}
+
+			if count := len(cache.podGroupStates); count != 0 {
+				t.Errorf("Expected no pod group states to exist in cache after removal, but found %d", count)
+			}
+		})
+	}
+}
+
 func TestAssumePodGroupMember(t *testing.T) {
 	pod := st.MakePod().Namespace("test-ns").Name("pod-0").UID("uid-0").
 		PodGroupName("pg").Obj()
