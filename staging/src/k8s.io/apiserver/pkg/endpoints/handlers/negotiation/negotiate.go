@@ -62,6 +62,28 @@ func NegotiateOutputMediaType(req *http.Request, ns runtime.NegotiatedSerializer
 	return mediaType, info, nil
 }
 
+// NegotiateOutputMediaTypes returns all acceptable (media type, serializer) matches from
+// the Accept header in quality order, or NewNotAcceptableError if none match. Callers that
+// want to fall through to the next candidate when an encoder cannot represent the object
+// should use this instead of NegotiateOutputMediaType.
+func NegotiateOutputMediaTypes(req *http.Request, ns runtime.NegotiatedSerializer, restrictions EndpointRestrictions) ([]MediaTypeOptions, []runtime.SerializerInfo, error) {
+	mediaTypes := NegotiateAllMediaTypeOptions(req.Header.Get("Accept"), ns.SupportedMediaTypes(), restrictions)
+	if len(mediaTypes) == 0 {
+		supported, _ := MediaTypesForSerializer(ns)
+		return nil, nil, NewNotAcceptableError(supported)
+	}
+	pretty := isPrettyPrint(req)
+	infos := make([]runtime.SerializerInfo, len(mediaTypes))
+	for i := range mediaTypes {
+		info := mediaTypes[i].Accepted
+		if (mediaTypes[i].Pretty || pretty) && info.PrettySerializer != nil {
+			info.Serializer = info.PrettySerializer
+		}
+		infos[i] = info
+	}
+	return mediaTypes, infos, nil
+}
+
 // NegotiateOutputMediaTypeStream returns a stream serializer for the given request.
 func NegotiateOutputMediaTypeStream(req *http.Request, ns runtime.NegotiatedSerializer, restrictions EndpointRestrictions) (runtime.SerializerInfo, error) {
 	mediaType, ok := NegotiateMediaTypeOptions(req.Header.Get("Accept"), ns.SupportedMediaTypes(), restrictions)
@@ -273,4 +295,39 @@ func NegotiateMediaTypeOptions(header string, accepted []runtime.SerializerInfo,
 	}
 
 	return MediaTypeOptions{}, false
+}
+
+// NegotiateAllMediaTypeOptions is the plural counterpart to NegotiateMediaTypeOptions:
+// it returns every (Accept clause, serializer) match in quality order, deduplicated
+// by media type so a wildcard clause does not re-emit the same serializer.
+func NegotiateAllMediaTypeOptions(header string, accepted []runtime.SerializerInfo, endpoint EndpointRestrictions) []MediaTypeOptions {
+	if len(header) == 0 && len(accepted) > 0 {
+		return []MediaTypeOptions{{Accepted: accepted[0]}}
+	}
+
+	var results []MediaTypeOptions
+	seen := make(map[string]struct{})
+	clauses := goautoneg.ParseAccept(header)
+	for i := range clauses {
+		clause := &clauses[i]
+		for j := range accepted {
+			accepts := &accepted[j]
+			switch {
+			case clause.Type == accepts.MediaTypeType && clause.SubType == accepts.MediaTypeSubType,
+				clause.Type == accepts.MediaTypeType && clause.SubType == "*",
+				clause.Type == "*" && clause.SubType == "*":
+				if retVal, ret := acceptMediaTypeOptions(clause.Params, accepts, endpoint); ret {
+					// Skip if a prior (wildcard) clause already added this serializer.
+					key := accepts.MediaType
+					if _, dup := seen[key]; dup {
+						continue
+					}
+					seen[key] = struct{}{}
+					results = append(results, retVal)
+				}
+			}
+		}
+	}
+
+	return results
 }
