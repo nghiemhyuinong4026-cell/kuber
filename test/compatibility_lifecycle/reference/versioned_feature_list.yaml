@@ -591,6 +591,12 @@
     lockToDefault: false
     preRelease: Alpha
     version: "1.36"
+- name: DRANodePreparation
+  versionedSpecs:
+  - default: false
+    lockToDefault: false
+    preRelease: Alpha
+    version: "1.36"
 - name: DRAPartitionableDevices
   versionedSpecs:
   - default: false
