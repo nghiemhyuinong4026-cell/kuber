@@ -284,6 +284,20 @@ var (
 		nil, nil, metrics.ALPHA, "")
 	LocalhostNodePortAcceptedNFAcctCounter = "localhost_nps_accepted_pkts"
 
+	// LocalhostNodePortListeners is the number of localhost NodePort userspace
+	// proxy listeners currently bound by kube-proxy. Reflects the post-sync
+	// steady state and drops to zero when the LocalhostNodePortUserspaceProxy
+	// feature gate is disabled and kube-proxy is restarted.
+	LocalhostNodePortListeners = metrics.NewGaugeVec(
+		&metrics.GaugeOpts{
+			Subsystem:      kubeProxySubsystem,
+			Name:           "localhost_nodeport_listeners",
+			Help:           "Number of active localhost NodePort userspace proxy listeners.",
+			StabilityLevel: metrics.ALPHA,
+		},
+		[]string{"ip_family"},
+	)
+
 	// ReconcileConntrackFlowsLatency is the latency of one round of kube-proxy conntrack flows reconciliation.
 	ReconcileConntrackFlowsLatency = metrics.NewHistogramVec(
 		&metrics.HistogramOpts{
@@ -344,11 +358,13 @@ func RegisterMetrics(mode kubeproxyconfig.ProxyMode) {
 			legacyregistry.MustRegister(IPTablesPartialRestoreFailuresTotal)
 			legacyregistry.MustRegister(IPTablesRulesTotal)
 			legacyregistry.MustRegister(IPTablesRulesLastSync)
+			legacyregistry.MustRegister(LocalhostNodePortListeners)
 			legacyregistry.MustRegister(ReconcileConntrackFlowsLatency)
 			legacyregistry.MustRegister(ReconcileConntrackFlowsDeletedEntriesTotal)
 
 		case kubeproxyconfig.ProxyModeIPVS:
 			legacyregistry.MustRegister(IPTablesRestoreFailuresTotal)
+			legacyregistry.MustRegister(LocalhostNodePortListeners)
 			legacyregistry.MustRegister(ReconcileConntrackFlowsLatency)
 			legacyregistry.MustRegister(ReconcileConntrackFlowsDeletedEntriesTotal)
 
@@ -357,6 +373,7 @@ func RegisterMetrics(mode kubeproxyconfig.ProxyMode) {
 			legacyregistry.MustRegister(SyncPartialProxyRulesLatency)
 			legacyregistry.MustRegister(NFTablesSyncFailuresTotal)
 			legacyregistry.MustRegister(NFTablesCleanupFailuresTotal)
+			legacyregistry.MustRegister(LocalhostNodePortListeners)
 			legacyregistry.MustRegister(ReconcileConntrackFlowsLatency)
 			legacyregistry.MustRegister(ReconcileConntrackFlowsDeletedEntriesTotal)
 
