@@ -183,6 +183,37 @@ func execHostnameTest(sourcePod v1.Pod, targetAddr, targetHostname string) {
 	gomega.Expect(hostname).To(gomega.Equal(targetHostname))
 }
 
+// execNodenameTest executes curl to access "/nodename" endpoint on target address
+// from given Pod to check the Kubernetes node name of the target destination.
+// Unlike execHostnameTest, no FQDN truncation is needed: node names are always
+// short identifiers, and the value is sourced from spec.nodeName (Downward API)
+// rather than os.Hostname(), making it reliable even when --hostname-override is in use.
+func execNodenameTest(sourcePod v1.Pod, targetAddr, targetNodename string) {
+	var (
+		err     error
+		stdout  string
+		timeout = 2 * time.Minute
+	)
+
+	framework.Logf("Waiting up to %v to get nodename response from %s", timeout, targetAddr)
+	cmd := fmt.Sprintf(`curl -q -s --max-time 30 %s/nodename`, targetAddr)
+	for start := time.Now(); time.Since(start) < timeout; time.Sleep(2 * time.Second) {
+		stdout, err = e2eoutput.RunHostCmd(sourcePod.Namespace, sourcePod.Name, cmd)
+		if err != nil {
+			framework.Logf("got err: %v, retry until timeout", err)
+			continue
+		}
+		if strings.TrimSpace(stdout) == "" {
+			framework.Logf("got empty stdout, retry until timeout")
+			continue
+		}
+		break
+	}
+
+	framework.ExpectNoError(err)
+	gomega.Expect(strings.TrimSpace(stdout)).To(gomega.Equal(targetNodename))
+}
+
 // createSecondNodePortService creates a service with the same selector as config.NodePortService and same HTTP Port
 func createSecondNodePortService(ctx context.Context, f *framework.Framework, config *e2enetwork.NetworkingTestConfig) (*v1.Service, int) {
 	svc := &v1.Service{

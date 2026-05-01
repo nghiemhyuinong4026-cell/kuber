@@ -100,6 +100,9 @@ var CmdNetexec = &cobra.Command{
   server is healthy (don't kill it), but the it should not be sent traffic (remove from endpoints).
 - "/hostname": Returns the server's hostname.
 - "/hostName": Returns the server's hostname.
+- "/nodename": Returns the Kubernetes node name from the NODE_NAME environment variable,
+  which must be injected via the Downward API (fieldRef: spec.nodeName). Returns 500 if
+  the variable is not set.
 - "/redirect": Returns a redirect response to the given "location", with the optional status "code"
   ("/redirect?location=/echo%3Fmsg=foobar&code=307").
 - "/shell": Executes the given "shellCommand" or "cmd" ("/shell?cmd=some-command") and
@@ -219,6 +222,7 @@ func addRoutes(mux *http.ServeMux, sigTermReceived chan struct{}, exitCh chan sh
 	mux.HandleFunc("/healthz", healthzHandler)
 	mux.HandleFunc("/readyz", readyzHandler(sigTermReceived))
 	mux.HandleFunc("/hostname", hostnameHandler)
+	mux.HandleFunc("/nodename", nodenameHandler)
 	mux.HandleFunc("/redirect", redirectHandler)
 	mux.HandleFunc("/shell", shellHandler)
 	mux.HandleFunc("/upload", uploadHandler)
@@ -329,6 +333,16 @@ func exitHandler(w http.ResponseWriter, r *http.Request, exitCh chan<- shutdownR
 func hostnameHandler(w http.ResponseWriter, r *http.Request) {
 	log.Printf("GET /hostname")
 	fmt.Fprint(w, getHostName())
+}
+
+func nodenameHandler(w http.ResponseWriter, r *http.Request) {
+	log.Printf("GET /nodename")
+	nodeName := os.Getenv("NODE_NAME")
+	if nodeName == "" {
+		http.Error(w, "NODE_NAME environment variable not set; inject via Downward API (fieldRef: spec.nodeName)", http.StatusInternalServerError)
+		return
+	}
+	fmt.Fprint(w, nodeName)
 }
 
 // healthHandler response with a 200 if the UDP server is ready. It also serves
@@ -645,6 +659,11 @@ func startUDPServer(address string, udpPort int) {
 			log.Println("Sending udp hostName response")
 			_, err = serverConn.WriteToUDP([]byte(getHostName()), clientAddress)
 			assertNoError(err, fmt.Sprintf("failed to write hostname to UDP client %s", clientAddress))
+		} else if receivedText == "nodename" {
+			nodeName := os.Getenv("NODE_NAME")
+			log.Printf("Sending udp nodeName response: %s", nodeName)
+			_, err = serverConn.WriteToUDP([]byte(nodeName), clientAddress)
+			assertNoError(err, fmt.Sprintf("failed to write nodename to UDP client %s", clientAddress))
 		} else if strings.HasPrefix(receivedText, "echo ") {
 			parts := strings.SplitN(receivedText, " ", 2)
 			resp := ""
@@ -716,6 +735,11 @@ func startSCTPServer(sctpPort int) {
 			log.Printf("Sending server port to SCTP client %s\n", strconv.Itoa(sctpPort))
 			_, err = conn.Write([]byte(strconv.Itoa(sctpPort)))
 			assertNoError(err, fmt.Sprintf("failed to write server port to SCTP client %s", clientAddress))
+		} else if receivedText == "nodename" {
+			nodeName := os.Getenv("NODE_NAME")
+			log.Println("Sending SCTP nodeName response")
+			_, err = conn.Write([]byte(nodeName))
+			assertNoError(err, fmt.Sprintf("failed to write nodename to SCTP client %s", clientAddress))
 		} else if len(receivedText) > 0 {
 			log.Printf("Unknown SCTP command received from %s: %v\n", clientAddress, receivedText)
 		}
