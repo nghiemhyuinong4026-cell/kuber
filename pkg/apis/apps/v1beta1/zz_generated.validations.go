@@ -26,9 +26,11 @@ import (
 	fmt "fmt"
 
 	appsv1beta1 "k8s.io/api/apps/v1beta1"
+	equality "k8s.io/apimachinery/pkg/api/equality"
 	operation "k8s.io/apimachinery/pkg/api/operation"
 	safe "k8s.io/apimachinery/pkg/api/safe"
 	validate "k8s.io/apimachinery/pkg/api/validate"
+	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtime "k8s.io/apimachinery/pkg/runtime"
 	field "k8s.io/apimachinery/pkg/util/validation/field"
 )
@@ -48,6 +50,21 @@ func RegisterValidations(scheme *runtime.Scheme) error {
 					ctx, op, nil, /* fldPath */
 					obj.(*appsv1beta1.Scale),
 					safe.Cast[*appsv1beta1.Scale](oldObj))
+			}
+			return field.ErrorList{
+				field.InternalError(nil, fmt.Errorf("no validation found for %T, subresource: %v", obj, op.Request.SubresourcePath())),
+			}
+		})
+	// type StatefulSet
+	scheme.AddValidationFunc(
+		(*appsv1beta1.StatefulSet)(nil),
+		func(ctx context.Context, op operation.Operation, obj, oldObj interface{}) field.ErrorList {
+			switch op.Request.SubresourcePath() {
+			case "/", "/scale", "/status":
+				return Validate_StatefulSet(
+					ctx, op, nil, /* fldPath */
+					obj.(*appsv1beta1.StatefulSet),
+					safe.Cast[*appsv1beta1.StatefulSet](oldObj))
 			}
 			return field.ErrorList{
 				field.InternalError(nil, fmt.Errorf("no validation found for %T, subresource: %v", obj, op.Request.SubresourcePath())),
@@ -122,5 +139,92 @@ func Validate_ScaleSpec(
 		errs = append(errs, fn(fldPath.Child("replicas"), &obj.Replicas, oldVal, oldObj != nil)...)
 	}
 
+	return errs
+}
+
+// Validate_StatefulSet validates an instance of StatefulSet according
+// to declarative validation rules in the API schema.
+func Validate_StatefulSet(
+	ctx context.Context, op operation.Operation, fldPath *field.Path,
+	obj, oldObj *appsv1beta1.StatefulSet) (errs field.ErrorList) {
+
+	// field appsv1beta1.StatefulSet.TypeMeta has no validation
+	// field appsv1beta1.StatefulSet.ObjectMeta has no validation
+
+	{ // field appsv1beta1.StatefulSet.Spec
+		fn := func(
+			fldPath *field.Path,
+			obj, oldObj *appsv1beta1.StatefulSetSpec,
+			oldValueCorrelated bool) (errs field.ErrorList) {
+			// don't revalidate unchanged data
+			if oldValueCorrelated && op.Type == operation.Update {
+				if equality.Semantic.DeepEqual(obj, oldObj) {
+					return nil
+				}
+			}
+			// call the type's validation function
+			errs = append(errs, Validate_StatefulSetSpec(ctx, op, fldPath, obj, oldObj)...)
+			return
+		}
+		oldVal := safe.Field(oldObj,
+			func(oldObj *appsv1beta1.StatefulSet) *appsv1beta1.StatefulSetSpec {
+				return &oldObj.Spec
+			})
+		errs = append(errs, fn(fldPath.Child("spec"), &obj.Spec, oldVal, oldObj != nil)...)
+	}
+
+	// field appsv1beta1.StatefulSet.Status has no validation
+	return errs
+}
+
+// Validate_StatefulSetSpec validates an instance of StatefulSetSpec according
+// to declarative validation rules in the API schema.
+func Validate_StatefulSetSpec(
+	ctx context.Context, op operation.Operation, fldPath *field.Path,
+	obj, oldObj *appsv1beta1.StatefulSetSpec) (errs field.ErrorList) {
+
+	// field appsv1beta1.StatefulSetSpec.Replicas has no validation
+
+	{ // field appsv1beta1.StatefulSetSpec.Selector
+		fn := func(
+			fldPath *field.Path,
+			obj, oldObj *v1.LabelSelector,
+			oldValueCorrelated bool) (errs field.ErrorList) {
+			// don't revalidate unchanged data
+			if oldValueCorrelated && op.Type == operation.Update {
+				if equality.Semantic.DeepEqual(obj, oldObj) {
+					return nil
+				}
+			}
+			// call field-attached validations
+			earlyReturn := false
+			if e := validate.Immutable(ctx, op, fldPath, obj, oldObj).MarkAlpha().MarkShortCircuit(); len(e) != 0 {
+				errs = append(errs, e...)
+				earlyReturn = true
+			}
+			if e := validate.OptionalPointer(ctx, op, fldPath, obj, oldObj).MarkShortCircuit(); len(e) != 0 {
+				earlyReturn = true
+			}
+			if earlyReturn {
+				return // do not proceed
+			}
+			return
+		}
+		oldVal := safe.Field(oldObj,
+			func(oldObj *appsv1beta1.StatefulSetSpec) *v1.LabelSelector {
+				return oldObj.Selector
+			})
+		errs = append(errs, fn(fldPath.Child("selector"), obj.Selector, oldVal, oldObj != nil)...)
+	}
+
+	// field appsv1beta1.StatefulSetSpec.Template has no validation
+	// field appsv1beta1.StatefulSetSpec.VolumeClaimTemplates has no validation
+	// field appsv1beta1.StatefulSetSpec.ServiceName has no validation
+	// field appsv1beta1.StatefulSetSpec.PodManagementPolicy has no validation
+	// field appsv1beta1.StatefulSetSpec.UpdateStrategy has no validation
+	// field appsv1beta1.StatefulSetSpec.RevisionHistoryLimit has no validation
+	// field appsv1beta1.StatefulSetSpec.MinReadySeconds has no validation
+	// field appsv1beta1.StatefulSetSpec.PersistentVolumeClaimRetentionPolicy has no validation
+	// field appsv1beta1.StatefulSetSpec.Ordinals has no validation
 	return errs
 }

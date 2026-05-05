@@ -1262,6 +1262,11 @@ func TestValidateStatefulSetUpdate(t *testing.T) {
 		),
 		errs: field.ErrorList{
 			field.Forbidden(field.NewPath("spec"), ""),
+			func() *field.Error {
+				e := field.Invalid(field.NewPath("spec", "selector"), nil, "field is immutable")
+				e.CoveredByDeclarative = true
+				return e
+			}(),
 		},
 	}, {
 		name:   "update pod management policy 1",
