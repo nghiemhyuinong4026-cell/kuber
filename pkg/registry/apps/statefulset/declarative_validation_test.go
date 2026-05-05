@@ -28,9 +28,7 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// apiVersions lists versions with declarative validation support.
-// apps/v1 does not have +k8s:validation-gen and is excluded.
-var apiVersions = []string{"v1beta1", "v1beta2"}
+var apiVersions = []string{"v1", "v1beta1", "v1beta2"}
 
 func TestDeclarativeValidate(t *testing.T) {
 	for _, apiVersion := range apiVersions {
@@ -83,8 +81,20 @@ func testDeclarativeValidateUpdate(t *testing.T, apiVersion string) {
 			oldObj:    mkValidStatefulSet(),
 			updateObj: mkValidStatefulSet(),
 		},
-		// TODO: Add immutable selector test case once apps/v1 has +k8s:validation-gen
-		// so that cross-version equivalence check can pass.
+		"selector changed": {
+			oldObj: mkValidStatefulSet(),
+			updateObj: mkValidStatefulSet(func(obj *apps.StatefulSet) {
+				updatedSelector := map[string]string{"a": "c"}
+				obj.Spec.Selector = &metav1.LabelSelector{
+					MatchLabels: updatedSelector,
+				}
+				obj.Spec.Template.Labels = updatedSelector
+			}),
+			expectedErrs: field.ErrorList{
+				field.Forbidden(field.NewPath("spec"), "").MarkFromImperative(),
+				field.Invalid(field.NewPath("spec").Child("selector"), nil, "").WithOrigin("immutable").MarkAlpha(),
+			},
+		},
 	}
 	for k, tc := range testCases {
 		t.Run(k, func(t *testing.T) {
