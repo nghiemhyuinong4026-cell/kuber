@@ -19,6 +19,7 @@ package statefulset
 import (
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
@@ -82,17 +83,46 @@ func testDeclarativeValidateUpdate(t *testing.T, apiVersion string) {
 			updateObj: mkValidStatefulSet(),
 		},
 		"selector changed": {
-			oldObj: mkValidStatefulSet(),
-			updateObj: mkValidStatefulSet(func(obj *apps.StatefulSet) {
-				updatedSelector := map[string]string{"a": "c"}
-				obj.Spec.Selector = &metav1.LabelSelector{
-					MatchLabels: updatedSelector,
-				}
-				obj.Spec.Template.Labels = updatedSelector
-			}),
+			oldObj:    mkValidStatefulSet(),
+			updateObj: mkValidStatefulSet(tweakSelectorLabels(map[string]string{"a": "c"})),
 			expectedErrs: field.ErrorList{
-				field.Forbidden(field.NewPath("spec"), "").MarkFromImperative(),
 				field.Invalid(field.NewPath("spec").Child("selector"), nil, "").WithOrigin("immutable").MarkAlpha(),
+			},
+		},
+		"selector set from unset": {
+			oldObj:    mkValidStatefulSet(tweakSelectorLabels(nil)),
+			updateObj: mkValidStatefulSet(),
+			expectedErrs: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("selector"), nil, "").WithOrigin("immutable").MarkAlpha(),
+			},
+		},
+		"selector unset from set": {
+			oldObj:    mkValidStatefulSet(),
+			updateObj: mkValidStatefulSet(tweakSelectorLabels(map[string]string{})),
+			expectedErrs: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("selector"), nil, "").MarkFromImperative(),
+				field.Invalid(field.NewPath("spec").Child("selector"), nil, "").WithOrigin("immutable").MarkAlpha(),
+			},
+		},
+		"serviceName changed": {
+			oldObj:    mkValidStatefulSet(),
+			updateObj: mkValidStatefulSet(tweakServiceName("other-service")),
+			expectedErrs: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("serviceName"), nil, "").WithOrigin("immutable").MarkAlpha(),
+			},
+		},
+		"podManagementPolicy changed": {
+			oldObj:    mkValidStatefulSet(),
+			updateObj: mkValidStatefulSet(tweakPodManagementPolicy(apps.ParallelPodManagement)),
+			expectedErrs: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("podManagementPolicy"), nil, "").WithOrigin("immutable").MarkAlpha(),
+			},
+		},
+		"volumeClaimTemplates changed": {
+			oldObj:    mkValidStatefulSet(tweakVolumeClaimTemplate("pvc-abc", "1Gi")),
+			updateObj: mkValidStatefulSet(tweakVolumeClaimTemplate("pvc-abc", "2Gi")),
+			expectedErrs: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("volumeClaimTemplates"), nil, "").WithOrigin("immutable").MarkAlpha(),
 			},
 		},
 	}
@@ -148,4 +178,47 @@ func mkValidStatefulSet(tweaks ...func(obj *apps.StatefulSet)) apps.StatefulSet 
 		tweak(&obj)
 	}
 	return obj
+}
+
+func tweakSelectorLabels(labels map[string]string) func(obj *apps.StatefulSet) {
+	return func(obj *apps.StatefulSet) {
+		if labels == nil {
+			obj.Spec.Selector = nil
+			return
+		}
+		obj.Spec.Selector = &metav1.LabelSelector{MatchLabels: labels}
+		obj.Spec.Template.Labels = labels
+	}
+}
+
+func tweakServiceName(serviceName string) func(obj *apps.StatefulSet) {
+	return func(obj *apps.StatefulSet) {
+		obj.Spec.ServiceName = serviceName
+	}
+}
+
+func tweakPodManagementPolicy(policy apps.PodManagementPolicyType) func(obj *apps.StatefulSet) {
+	return func(obj *apps.StatefulSet) {
+		obj.Spec.PodManagementPolicy = policy
+	}
+}
+
+func tweakVolumeClaimTemplate(name, storage string) func(obj *apps.StatefulSet) {
+	return func(obj *apps.StatefulSet) {
+		obj.Spec.VolumeClaimTemplates = []api.PersistentVolumeClaim{{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec: api.PersistentVolumeClaimSpec{
+				AccessModes: []api.PersistentVolumeAccessMode{api.ReadWriteOnce},
+				Resources: api.VolumeResourceRequirements{
+					Requests: api.ResourceList{
+						api.ResourceStorage: resource.MustParse(storage),
+					},
+				},
+			},
+		}}
+		obj.Spec.Template.Spec.Containers[0].VolumeMounts = []api.VolumeMount{{
+			Name:      name,
+			MountPath: "/data",
+		}}
+	}
 }
