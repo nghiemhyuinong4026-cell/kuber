@@ -17,12 +17,15 @@ limitations under the License.
 package storageversion
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"k8s.io/api/apiserverinternal/v1alpha1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 var (
@@ -146,6 +149,65 @@ func commonVersionFalseCondition() []v1alpha1.StorageVersionCondition {
 		Reason:  "CommonEncodingVersionUnset",
 		Message: "Common encoding version unset",
 	}}
+}
+
+// mockClient implements Client for testing updateStorageVersionFor.
+type mockClient struct {
+	getErr          error
+	createErr       error
+	updateStatusErr error
+	calls           int
+}
+
+func (m *mockClient) Create(_ context.Context, _ *v1alpha1.StorageVersion, _ metav1.CreateOptions) (*v1alpha1.StorageVersion, error) {
+	m.calls++
+	return &v1alpha1.StorageVersion{}, m.createErr
+}
+
+func (m *mockClient) UpdateStatus(_ context.Context, _ *v1alpha1.StorageVersion, _ metav1.UpdateOptions) (*v1alpha1.StorageVersion, error) {
+	m.calls++
+	return &v1alpha1.StorageVersion{}, m.updateStatusErr
+}
+
+func (m *mockClient) Get(_ context.Context, _ string, _ metav1.GetOptions) (*v1alpha1.StorageVersion, error) {
+	m.calls++
+	if m.getErr != nil {
+		return nil, m.getErr
+	}
+	return &v1alpha1.StorageVersion{}, nil
+}
+
+func TestUpdateStorageVersionForConflictRetries(t *testing.T) {
+	conflictErr := apierrors.NewConflict(schema.GroupResource{Group: "", Resource: "storageversions"}, "test", nil)
+	mc := &mockClient{updateStatusErr: conflictErr}
+	err := updateStorageVersionFor(mc, "apiserver-1", schema.GroupResource{Group: "", Resource: "pods"}, "v1", []string{"v1"}, []string{"v1"})
+	if err == nil {
+		t.Fatal("expected error from updateStorageVersionFor, got nil")
+	}
+	if !apierrors.IsConflict(err) {
+		t.Errorf("expected Conflict error, got: %v", err)
+	}
+	// With 3 retries, singleUpdate is called 3 times (Get + UpdateStatus each time = 6 calls).
+	// If retry was not incremented for Conflict errors, this test would hang forever.
+	expectedCalls := 6
+	if mc.calls != expectedCalls {
+		t.Errorf("expected %d client calls (3 retries x 2 calls), got %d", expectedCalls, mc.calls)
+	}
+}
+
+func TestUpdateStorageVersionForAlreadyExistsRetries(t *testing.T) {
+	alreadyExistsErr := apierrors.NewAlreadyExists(schema.GroupResource{Group: "", Resource: "storageversions"}, "test")
+	mc := &mockClient{
+		getErr:    apierrors.NewNotFound(schema.GroupResource{Group: "", Resource: "storageversions"}, "test"),
+		createErr: alreadyExistsErr,
+	}
+	err := updateStorageVersionFor(mc, "apiserver-1", schema.GroupResource{Group: "", Resource: "pods"}, "v1", []string{"v1"}, []string{"v1"})
+	if err == nil {
+		t.Fatal("expected error from updateStorageVersionFor, got nil")
+	}
+	if !apierrors.IsAlreadyExists(err) {
+		t.Errorf("expected AlreadyExists error, got: %v", err)
+	}
 }
 
 func TestSetCommonEncodingVersion(t *testing.T) {

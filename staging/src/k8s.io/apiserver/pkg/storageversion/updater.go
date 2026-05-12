@@ -133,6 +133,7 @@ func updateStorageVersionFor(c Client, apiserverID string, gr schema.GroupResour
 			return nil
 		}
 		if apierrors.IsAlreadyExists(err) || apierrors.IsConflict(err) {
+			retry++
 			time.Sleep(1 * time.Second)
 			continue
 		}
