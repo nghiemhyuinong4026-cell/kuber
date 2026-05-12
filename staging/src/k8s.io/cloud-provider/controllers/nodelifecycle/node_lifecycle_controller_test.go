@@ -1099,3 +1099,51 @@ func syncNodeStore(ctx context.Context, nodeinformer coreinformers.NodeInformer,
 	}
 	return nodeinformer.Informer().GetStore().Replace(newElems, "newRV")
 }
+
+func TestNewCloudNodeLifecycleController(t *testing.T) {
+	_, _ = ktesting.NewTestContext(t)
+	clientset := fake.NewSimpleClientset()
+	informer := informers.NewSharedInformerFactory(clientset, time.Second)
+	nodeInformer := informer.Core().V1().Nodes()
+	fakeCloud := &fakecloud.Cloud{}
+
+	testcases := []struct {
+		name            string
+		workers         int
+		expectedWorkers int
+	}{
+		{
+			name:            "valid workers count",
+			workers:         5,
+			expectedWorkers: 5,
+		},
+		{
+			name:            "workers count is 0, defaulted to 1",
+			workers:         0,
+			expectedWorkers: 1,
+		},
+		{
+			name:            "workers count is negative, defaulted to 1",
+			workers:         -5,
+			expectedWorkers: 1,
+		},
+	}
+
+	for _, tc := range testcases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := NewCloudNodeLifecycleController(
+				nodeInformer,
+				clientset,
+				fakeCloud,
+				1*time.Second,
+				tc.workers,
+			)
+			if err != nil {
+				t.Fatalf("unexpected error creating controller: %v", err)
+			}
+			if c.nodeMonitorWorkers != tc.expectedWorkers {
+				t.Errorf("expected nodeMonitorWorkers to be %d, but got %d", tc.expectedWorkers, c.nodeMonitorWorkers)
+			}
+		})
+	}
+}

@@ -32,6 +32,7 @@ import (
 	appconfig "k8s.io/cloud-provider/app/config"
 	cpconfig "k8s.io/cloud-provider/config"
 	nodeconfig "k8s.io/cloud-provider/controllers/node/config"
+	nodelifecycleconfig "k8s.io/cloud-provider/controllers/nodelifecycle/config"
 	serviceconfig "k8s.io/cloud-provider/controllers/service/config"
 	cliflag "k8s.io/component-base/cli/flag"
 	componentbaseconfig "k8s.io/component-base/config"
@@ -85,7 +86,6 @@ func TestDefaultFlags(t *testing.T) {
 			KubeCloudSharedConfiguration: &cpconfig.KubeCloudSharedConfiguration{
 				RouteReconciliationPeriod: metav1.Duration{Duration: 10 * time.Second},
 				NodeMonitorPeriod:         metav1.Duration{Duration: 5 * time.Second},
-				NodeMonitorWorkers:        1,
 				ClusterName:               "kubernetes",
 				ClusterCIDR:               "",
 				AllocateNodeCIDRs:         false,
@@ -102,6 +102,12 @@ func TestDefaultFlags(t *testing.T) {
 		NodeController: &NodeControllerOptions{
 			NodeControllerConfiguration: &nodeconfig.NodeControllerConfiguration{
 				ConcurrentNodeSyncs: 1,
+			},
+		},
+		NodeLifecycleController: &NodeLifecycleControllerOptions{
+			NodeLifecycleControllerConfiguration: &nodelifecycleconfig.NodeLifecycleControllerConfiguration{
+				NodeMonitorWorkers: 1,
+				NodeMonitorPeriod:  metav1.Duration{Duration: 5 * time.Second},
 			},
 		},
 		ServiceController: &ServiceControllerOptions{
@@ -249,7 +255,6 @@ func TestAddFlags(t *testing.T) {
 			KubeCloudSharedConfiguration: &cpconfig.KubeCloudSharedConfiguration{
 				RouteReconciliationPeriod: metav1.Duration{Duration: 30 * time.Second},
 				NodeMonitorPeriod:         metav1.Duration{Duration: 5 * time.Second},
-				NodeMonitorWorkers:        1,
 				ClusterName:               "k8s",
 				ClusterCIDR:               "1.2.3.4/24",
 				AllocateNodeCIDRs:         true,
@@ -266,6 +271,12 @@ func TestAddFlags(t *testing.T) {
 		NodeController: &NodeControllerOptions{
 			NodeControllerConfiguration: &nodeconfig.NodeControllerConfiguration{
 				ConcurrentNodeSyncs: 5,
+			},
+		},
+		NodeLifecycleController: &NodeLifecycleControllerOptions{
+			NodeLifecycleControllerConfiguration: &nodelifecycleconfig.NodeLifecycleControllerConfiguration{
+				NodeMonitorWorkers: 1,
+				NodeMonitorPeriod:  metav1.Duration{Duration: 5 * time.Second},
 			},
 		},
 		ServiceController: &ServiceControllerOptions{
@@ -425,7 +436,6 @@ func TestCreateConfig(t *testing.T) {
 			KubeCloudShared: cpconfig.KubeCloudSharedConfiguration{
 				RouteReconciliationPeriod: metav1.Duration{Duration: 30 * time.Second},
 				NodeMonitorPeriod:         metav1.Duration{Duration: 5 * time.Second},
-				NodeMonitorWorkers:        1,
 				ClusterName:               "k8s",
 				ClusterCIDR:               "1.2.3.4/24",
 				AllocateNodeCIDRs:         true,
@@ -443,6 +453,10 @@ func TestCreateConfig(t *testing.T) {
 				ConcurrentNodeSyncs: 1,
 				// ConcurrentNodeStatusUpdates should default to the value of ConcurrentNodeSyncs only at the stage of config creation
 				ConcurrentNodeStatusUpdates: 1,
+			},
+			NodeLifecycleController: nodelifecycleconfig.NodeLifecycleControllerConfiguration{
+				NodeMonitorWorkers: 1,
+				NodeMonitorPeriod:  metav1.Duration{Duration: 5 * time.Second},
 			},
 			NodeStatusUpdateFrequency: metav1.Duration{Duration: 10 * time.Minute},
 			Webhook: cpconfig.WebhookConfiguration{
@@ -572,7 +586,6 @@ func TestCreateConfigWithoutWebHooks(t *testing.T) {
 			KubeCloudShared: cpconfig.KubeCloudSharedConfiguration{
 				RouteReconciliationPeriod: metav1.Duration{Duration: 30 * time.Second},
 				NodeMonitorPeriod:         metav1.Duration{Duration: 5 * time.Second},
-				NodeMonitorWorkers:        1,
 				ClusterName:               "k8s",
 				ClusterCIDR:               "1.2.3.4/24",
 				AllocateNodeCIDRs:         true,
@@ -589,6 +602,10 @@ func TestCreateConfigWithoutWebHooks(t *testing.T) {
 			NodeController: nodeconfig.NodeControllerConfiguration{
 				ConcurrentNodeSyncs:         1,
 				ConcurrentNodeStatusUpdates: 2,
+			},
+			NodeLifecycleController: nodelifecycleconfig.NodeLifecycleControllerConfiguration{
+				NodeMonitorWorkers: 1,
+				NodeMonitorPeriod:  metav1.Duration{Duration: 5 * time.Second},
 			},
 			NodeStatusUpdateFrequency: metav1.Duration{Duration: 10 * time.Minute},
 			Webhook:                   cpconfig.WebhookConfiguration{},
