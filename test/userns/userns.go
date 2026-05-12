@@ -1,4 +1,4 @@
-//go:build linux
+//go:build userns
 
 /*
 Copyright The Kubernetes Authors.
@@ -16,12 +16,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package testing
+package userns
 
 import (
 	"os"
 	"os/exec"
-	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -59,7 +58,7 @@ func UsernsSupported() bool {
 // create network interfaces and install nftables/iptables rules without the
 // binary itself running as root on the host.
 //
-// If unprivileged user namespaces are unavailable the test is skipped with a
+// If unprivileged user namespaces are unavailable the test fails with a
 // message explaining how to enable them (e.g. on Ubuntu 24.04).
 //
 // extraFlags may include additional CLONE_* flags, e.g. syscall.CLONE_NEWNET.
@@ -67,13 +66,13 @@ func UsernsSupported() bool {
 // Usage:
 //
 //	func TestFoo(t *testing.T) {
-//	    RunInUserNS(t, testFoo_Namespaced, syscall.CLONE_NEWNET)
+//	    userns.RunInUserNS(t, testFoo_Namespaced, syscall.CLONE_NEWNET)
 //	}
 //	func testFoo_Namespaced(t *testing.T) { /* runs as root inside netns */ }
 func RunInUserNS(t *testing.T, f func(t *testing.T), extraFlags ...uintptr) {
 	t.Helper()
 
-	const envKey = "KUBE_PROXY_USERNS_SUBPROCESS"
+	const envKey = "KUBE_TEST_USERNS_SUBPROCESS"
 
 	// Already inside the re-executed subprocess: run the real test body.
 	if os.Getenv(envKey) == "1" {
@@ -82,25 +81,23 @@ func RunInUserNS(t *testing.T, f func(t *testing.T), extraFlags ...uintptr) {
 	}
 
 	if !UsernsSupported() {
-		t.Skip("skipping: unprivileged user namespaces are not available on this host " +
+		t.Fail()
+		t.Log("unprivileged user namespaces are not available on this host " +
 			"(on Ubuntu 24.04: sysctl -w kernel.apparmor_restrict_unprivileged_userns=0)")
+		return
 	}
 
-	// Re-run only the current test inside the new namespace.
-	cmd := exec.Command(os.Args[0], "-test.run="+t.Name()+"$", "-test.v=true")
-
-	// Forward the test-log file path when the infra supplies one.
-	for _, arg := range os.Args[1:] {
-		if strings.HasPrefix(arg, "-test.testlogfile=") {
-			cmd.Args = append(cmd.Args, arg)
-		}
+	// os.Executable returns the path to the current test binary reliably.
+	testBin, err := os.Executable()
+	if err != nil {
+		t.Fatalf("could not determine test binary path: %v", err)
 	}
 
-	cmd.Env = append(os.Environ(),
-		envKey+"=1",
-		// Ensure networking tools (ip, nft, etc.) are on PATH inside the ns.
-		"PATH=/usr/local/sbin:/usr/sbin:/sbin:"+os.Getenv("PATH"),
-	)
+	// Forward all original test flags so the subprocess sees the same test
+	// environment, then narrow execution to just this test.
+	args := append(os.Args[1:], "-test.run="+t.Name()+"$")
+	cmd := exec.Command(testBin, args...)
+	cmd.Env = append(os.Environ(), envKey+"=1")
 	cmd.Stdin = os.Stdin
 
 	cloneflags := uintptr(syscall.CLONE_NEWUSER)
@@ -119,4 +116,3 @@ func RunInUserNS(t *testing.T, f func(t *testing.T), extraFlags ...uintptr) {
 		t.Fatalf("userns subprocess failed: %v", err)
 	}
 }
-
