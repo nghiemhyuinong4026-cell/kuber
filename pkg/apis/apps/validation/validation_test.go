@@ -557,7 +557,7 @@ func TestValidateStatefulSet(t *testing.T) {
 		name: "empty selector",
 		set:  mkStatefulSet(&validPodTemplate, tweakSelectorLabels(nil)),
 		errs: field.ErrorList{
-			field.Required(field.NewPath("spec", "selector"), ""),
+			field.Required(field.NewPath("spec", "selector"), "").MarkCoveredByDeclarative(),
 			field.Invalid(field.NewPath("spec", "template", "metadata", "labels"), nil, ""), // selector is empty, labels are not, so select doesn't match labels
 		},
 	}, {

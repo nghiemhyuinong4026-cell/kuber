@@ -19,17 +19,26 @@ package statefulset
 import (
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/operation"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/test/coverage"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
+	"k8s.io/apiserver/pkg/features"
+	"k8s.io/apiserver/pkg/registry/rest"
+	utilfeature "k8s.io/apiserver/pkg/util/feature"
+	validationmetrics "k8s.io/apiserver/pkg/validation"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
+	"k8s.io/component-base/metrics/legacyregistry"
+	"k8s.io/component-base/metrics/testutil"
 	apitesting "k8s.io/kubernetes/pkg/api/testing"
 	"k8s.io/kubernetes/pkg/apis/apps"
 	api "k8s.io/kubernetes/pkg/apis/core"
+	registry "k8s.io/kubernetes/pkg/registry/apps/statefulset"
 	"k8s.io/utils/ptr"
 )
-
-var apiVersions = []string{"v1", "v1beta1", "v1beta2"}
 
 func TestDeclarativeValidate(t *testing.T) {
 	for _, apiVersion := range apiVersions {
@@ -55,11 +64,45 @@ func testDeclarativeValidate(t *testing.T, apiVersion string) {
 		"valid": {
 			input: mkValidStatefulSet(),
 		},
-		// TODO: Add more test cases as more fields are migrated to DV
 	}
 	for k, tc := range testCases {
 		t.Run(k, func(t *testing.T) {
-			apitesting.VerifyValidationEquivalence(t, ctx, &tc.input, Strategy, tc.expectedErrs)
+			apitesting.VerifyValidationEquivalence(t, ctx, &tc.input, registry.Strategy, tc.expectedErrs)
+		})
+	}
+}
+
+func TestDeclarativeValidateSelectorRequired(t *testing.T) {
+	for _, apiVersion := range []string{"v1", "v1beta2"} {
+		t.Run(apiVersion, func(t *testing.T) {
+			ctx := genericapirequest.WithRequestInfo(genericapirequest.NewDefaultContext(), &genericapirequest.RequestInfo{
+				APIGroup:          "apps",
+				APIVersion:        apiVersion,
+				Resource:          "statefulsets",
+				IsResourceRequest: true,
+				Verb:              "create",
+			})
+			testCtx := rest.WithAllDeclarativeEnforcedForTest(ctx)
+			input := mkValidStatefulSet(tweakSelectorLabels(nil))
+
+			legacyregistry.Reset()
+			defer legacyregistry.Reset()
+			validationmetrics.ResetValidationMetricsInstance()
+			featuregatetesting.SetFeatureGatesDuringTest(t, utilfeature.DefaultFeatureGate, featuregatetesting.FeatureOverrides{
+				features.DeclarativeValidation:     true,
+				features.DeclarativeValidationBeta: true,
+			})
+
+			errs := registry.Strategy.Validate(testCtx, &input)
+			errs = registry.Strategy.ValidateDeclaratively(testCtx, &input, nil, errs, operation.Create, registry.Strategy.DeclarativeValidationConfig(testCtx, &input, nil))
+
+			expectedErrs := field.ErrorList{
+				field.Required(field.NewPath("spec").Child("selector"), "").MarkAlpha(),
+				field.Invalid(field.NewPath("spec").Child("template").Child("metadata").Child("labels"), nil, "").MarkFromImperative(),
+			}
+			field.ErrorMatcher{}.ByType().ByOrigin().ByField().ByValidationStabilityLevel().BySource().Test(t, expectedErrs, errs)
+			coverage.RecordObservedRules(schema.GroupVersionKind{Group: "apps", Version: apiVersion, Kind: "StatefulSet"}, errs)
+			testutil.AssertVectorCount(t, "apiserver_validation_declarative_validation_mismatch_total", nil, 0)
 		})
 	}
 }
@@ -182,7 +225,7 @@ func testDeclarativeValidateUpdate(t *testing.T, apiVersion string) {
 				IsResourceRequest: true,
 				Verb:              "update",
 			})
-			apitesting.VerifyUpdateValidationEquivalence(t, ctx, &tc.updateObj, &tc.oldObj, Strategy, tc.expectedErrs)
+			apitesting.VerifyUpdateValidationEquivalence(t, ctx, &tc.updateObj, &tc.oldObj, registry.Strategy, tc.expectedErrs)
 		})
 	}
 }
