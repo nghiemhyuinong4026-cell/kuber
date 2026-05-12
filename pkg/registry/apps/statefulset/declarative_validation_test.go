@@ -111,6 +111,20 @@ func testDeclarativeValidateUpdate(t *testing.T, apiVersion string) {
 				field.Invalid(field.NewPath("spec").Child("serviceName"), nil, "").WithOrigin("immutable").MarkAlpha(),
 			},
 		},
+		"serviceName set from unset": {
+			oldObj:    mkValidStatefulSet(tweakServiceName("")),
+			updateObj: mkValidStatefulSet(),
+			expectedErrs: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("serviceName"), nil, "").WithOrigin("immutable").MarkAlpha(),
+			},
+		},
+		"serviceName unset from set": {
+			oldObj:    mkValidStatefulSet(),
+			updateObj: mkValidStatefulSet(tweakServiceName("")),
+			expectedErrs: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("serviceName"), nil, "").WithOrigin("immutable").MarkAlpha(),
+			},
+		},
 		"podManagementPolicy changed": {
 			oldObj:    mkValidStatefulSet(),
 			updateObj: mkValidStatefulSet(tweakPodManagementPolicy(apps.ParallelPodManagement)),
@@ -118,9 +132,38 @@ func testDeclarativeValidateUpdate(t *testing.T, apiVersion string) {
 				field.Invalid(field.NewPath("spec").Child("podManagementPolicy"), nil, "").WithOrigin("immutable").MarkAlpha(),
 			},
 		},
+		"podManagementPolicy set from unset": {
+			oldObj:    mkValidStatefulSet(tweakPodManagementPolicy("")),
+			updateObj: mkValidStatefulSet(),
+			expectedErrs: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("podManagementPolicy"), nil, "").WithOrigin("immutable").MarkAlpha(),
+			},
+		},
+		"podManagementPolicy unset from set": {
+			oldObj:    mkValidStatefulSet(),
+			updateObj: mkValidStatefulSet(tweakPodManagementPolicy("")),
+			expectedErrs: field.ErrorList{
+				field.Required(field.NewPath("spec").Child("podManagementPolicy"), "").MarkFromImperative(),
+				field.Invalid(field.NewPath("spec").Child("podManagementPolicy"), nil, "").WithOrigin("immutable").MarkAlpha(),
+			},
+		},
 		"volumeClaimTemplates changed": {
 			oldObj:    mkValidStatefulSet(tweakVolumeClaimTemplate("pvc-abc", "1Gi")),
 			updateObj: mkValidStatefulSet(tweakVolumeClaimTemplate("pvc-abc", "2Gi")),
+			expectedErrs: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("volumeClaimTemplates"), nil, "").WithOrigin("immutable").MarkAlpha(),
+			},
+		},
+		"volumeClaimTemplates set from unset": {
+			oldObj:    mkValidStatefulSet(),
+			updateObj: mkValidStatefulSet(tweakVolumeClaimTemplate("pvc-abc", "1Gi")),
+			expectedErrs: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("volumeClaimTemplates"), nil, "").WithOrigin("immutable").MarkAlpha(),
+			},
+		},
+		"volumeClaimTemplates unset from set": {
+			oldObj:    mkValidStatefulSet(tweakVolumeClaimTemplate("pvc-abc", "1Gi")),
+			updateObj: mkValidStatefulSet(),
 			expectedErrs: field.ErrorList{
 				field.Invalid(field.NewPath("spec").Child("volumeClaimTemplates"), nil, "").WithOrigin("immutable").MarkAlpha(),
 			},
