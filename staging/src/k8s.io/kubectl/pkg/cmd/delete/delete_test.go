@@ -139,23 +139,13 @@ func TestDeleteObjectByTuple(t *testing.T) {
 	}
 }
 
-func isPropagationPolicyEmpty(body io.ReadCloser) bool {
-	if body == nil {
-		return false
-	}
-	var parsedBody metav1.DeleteOptions
-	rawBody, _ := io.ReadAll(body)
-	json.Unmarshal(rawBody, &parsedBody)
-	return parsedBody.PropagationPolicy == nil
-}
-
 func hasExpectedPropagationPolicy(body io.ReadCloser, policy *metav1.DeletionPropagation) bool {
-	if body == nil || policy == nil {
-		return body == nil && policy == nil
-	}
 	var parsedBody metav1.DeleteOptions
 	rawBody, _ := io.ReadAll(body)
 	json.Unmarshal(rawBody, &parsedBody)
+	if policy == nil {
+		return parsedBody.PropagationPolicy == nil
+	}
 	if parsedBody.PropagationPolicy == nil {
 		return false
 	}
@@ -179,9 +169,6 @@ func TestCascadingStrategy(t *testing.T) {
 			switch p, m, b := req.URL.Path, req.Method, req.Body; {
 
 			case p == "/namespaces/test/secrets/mysecret" && m == "DELETE" && hasExpectedPropagationPolicy(b, policy):
-
-				return &http.Response{StatusCode: http.StatusOK, Header: cmdtesting.DefaultHeader(), Body: cmdtesting.ObjBody(codec, &rc.Items[0])}, nil
-			case p == "/namespaces/test/secrets/mysecret-server" && m == "DELETE" && isPropagationPolicyEmpty(b):
 
 				return &http.Response{StatusCode: http.StatusOK, Header: cmdtesting.DefaultHeader(), Body: cmdtesting.ObjBody(codec, &rc.Items[0])}, nil
 			default:
@@ -228,17 +215,17 @@ func TestCascadingStrategy(t *testing.T) {
 		t.Errorf("unexpected output: %s", buf.String())
 	}
 
-	// DeleteOptions.PropagationPolicy shouldn't be set, when cascading strategy is server.
+	// DeleteOptions.PropagationPolicy shouldn't be set, when cascading strategy is none.
+	policy = nil
 	streams, _, buf, _ = genericiooptions.NewTestIOStreams()
 	cmd = NewCmdDelete(tf, streams)
 	cmd.Flags().Set("namespace", "test")
-	cmd.Flags().Set("cascade", "server")
+	cmd.Flags().Set("cascade", "none")
 	cmd.Flags().Set("output", "name")
-	cmd.Run(cmd, []string{"secrets/mysecret-server"})
-	if buf.String() != "secret/mysecret-server\n" {
+	cmd.Run(cmd, []string{"secrets/mysecret"})
+	if buf.String() != "secret/mysecret\n" {
 		t.Errorf("unexpected output: %s", buf.String())
 	}
-
 }
 
 func TestDeleteNamedObject(t *testing.T) {
@@ -601,12 +588,13 @@ func TestDeleteObjectNotFound(t *testing.T) {
 		}),
 	}
 
+	p := metav1.DeletePropagationOrphan
 	options := &DeleteOptions{
 		FilenameOptions: resource.FilenameOptions{
 			Filenames: []string{"../../../testdata/redis-master-controller.yaml"},
 		},
 		GracePeriod:       -1,
-		CascadingStrategy: metav1.DeletePropagationOrphan,
+		CascadingStrategy: &p,
 		Output:            "name",
 		IOStreams:         genericiooptions.NewTestIOStreamsDiscard(),
 	}
@@ -681,10 +669,11 @@ func TestDeleteAllNotFound(t *testing.T) {
 	}
 
 	// Make sure we can explicitly choose to fail on NotFound errors, even with --all
+	p := metav1.DeletePropagationOrphan
 	options := &DeleteOptions{
 		FilenameOptions:   resource.FilenameOptions{},
 		GracePeriod:       -1,
-		CascadingStrategy: metav1.DeletePropagationOrphan,
+		CascadingStrategy: &p,
 		DeleteAll:         true,
 		IgnoreNotFound:    false,
 		Output:            "name",
@@ -804,12 +793,13 @@ func TestDeleteMultipleObjectContinueOnMissing(t *testing.T) {
 	}
 	streams, _, buf, _ := genericiooptions.NewTestIOStreams()
 
+	p := metav1.DeletePropagationOrphan
 	options := &DeleteOptions{
 		FilenameOptions: resource.FilenameOptions{
 			Filenames: []string{"../../../testdata/redis-master-controller.yaml", "../../../testdata/frontend-service.yaml"},
 		},
 		GracePeriod:       -1,
-		CascadingStrategy: metav1.DeletePropagationOrphan,
+		CascadingStrategy: &p,
 		Output:            "name",
 		IOStreams:         streams,
 	}
@@ -978,10 +968,11 @@ func TestResourceErrors(t *testing.T) {
 			tf.ClientConfigVal = cmdtesting.DefaultClientConfig()
 
 			streams, _, buf, _ := genericiooptions.NewTestIOStreams()
+			p := metav1.DeletePropagationOrphan
 			options := &DeleteOptions{
 				FilenameOptions:   resource.FilenameOptions{},
 				GracePeriod:       -1,
-				CascadingStrategy: metav1.DeletePropagationOrphan,
+				CascadingStrategy: &p,
 				Output:            "name",
 				IOStreams:         streams,
 			}

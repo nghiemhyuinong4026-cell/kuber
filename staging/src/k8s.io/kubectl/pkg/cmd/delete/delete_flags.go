@@ -80,13 +80,10 @@ func (f *DeleteFlags) ToOptions(dynamicClient dynamic.Interface, streams generic
 		options.DeleteAllNamespaces = *f.AllNamespaces
 	}
 	if f.CascadingStrategy != nil {
-		// Skip to set CascadingStrategy when CascadingFlag is "server"
-		if *f.CascadingStrategy != "server" {
-			var err error
-			options.CascadingStrategy, err = parseCascadingFlag(streams, *f.CascadingStrategy)
-			if err != nil {
-				return nil, err
-			}
+		var err error
+		options.CascadingStrategy, err = parseCascadingFlag(streams, *f.CascadingStrategy)
+		if err != nil {
+			return nil, err
 		}
 	}
 	if f.Force != nil {
@@ -139,7 +136,7 @@ func (f *DeleteFlags) AddFlags(cmd *cobra.Command) {
 			f.CascadingStrategy,
 			"cascade",
 			*f.CascadingStrategy,
-			`Must be "background", "orphan", "foreground" or "server". Selects the deletion cascading strategy for the dependents (e.g. Pods created by a ReplicationController). Defaults to background.`)
+			`Must be "background", "orphan", "foreground" or "none". Selects the deletion cascading strategy for the dependents (e.g. Pods created by a ReplicationController). Defaults to background.`)
 		cmd.Flags().Lookup("cascade").NoOptDefVal = "background"
 	}
 	if f.Now != nil {
@@ -239,26 +236,34 @@ func NewDeleteFlags(usage string) *DeleteFlags {
 	}
 }
 
-func parseCascadingFlag(streams genericiooptions.IOStreams, cascadingFlag string) (metav1.DeletionPropagation, error) {
+func parseCascadingFlag(streams genericiooptions.IOStreams, cascadingFlag string) (*metav1.DeletionPropagation, error) {
 	boolValue, err := strconv.ParseBool(cascadingFlag)
 	// The flag is not a boolean
 	if err != nil {
 		switch cascadingFlag {
+		case "none":
+			return nil, nil
 		case "orphan":
-			return metav1.DeletePropagationOrphan, nil
+			p := metav1.DeletePropagationOrphan
+			return &p, nil
 		case "foreground":
-			return metav1.DeletePropagationForeground, nil
+			p := metav1.DeletePropagationForeground
+			return &p, nil
 		case "background":
-			return metav1.DeletePropagationBackground, nil
+			p := metav1.DeletePropagationBackground
+			return &p, nil
 		default:
-			return metav1.DeletePropagationBackground, fmt.Errorf(`invalid cascade value (%v). Must be "background", "foreground", or "orphan"`, cascadingFlag)
+			p := metav1.DeletePropagationBackground
+			return &p, fmt.Errorf(`invalid cascade value (%v). Must be "background", "foreground", "orphan" or "none"`, cascadingFlag)
 		}
 	}
 	// The flag was a boolean
 	if boolValue {
 		fmt.Fprintf(streams.ErrOut, "warning: --cascade=%v is deprecated (boolean value) and can be replaced with --cascade=%s.\n", cascadingFlag, "background")
-		return metav1.DeletePropagationBackground, nil
+		p := metav1.DeletePropagationBackground
+		return &p, nil
 	}
 	fmt.Fprintf(streams.ErrOut, "warning: --cascade=%v is deprecated (boolean value) and can be replaced with --cascade=%s.\n", cascadingFlag, "orphan")
-	return metav1.DeletePropagationOrphan, nil
+	p := metav1.DeletePropagationOrphan
+	return &p, nil
 }

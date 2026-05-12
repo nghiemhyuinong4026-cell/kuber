@@ -116,7 +116,7 @@ type DeleteOptions struct {
 	FieldSelector       string
 	DeleteAll           bool
 	DeleteAllNamespaces bool
-	CascadingStrategy   metav1.DeletionPropagation
+	CascadingStrategy   *metav1.DeletionPropagation
 	IgnoreNotFound      bool
 	DeleteNow           bool
 	ForceDeletion       bool
@@ -395,9 +395,8 @@ func (o *DeleteOptions) DeleteResult(r *resource.Result) error {
 		if o.GracePeriod >= 0 {
 			options = metav1.NewDeleteOptions(int64(o.GracePeriod))
 		}
-		if o.CascadingStrategy != "" {
-			options.PropagationPolicy = &o.CascadingStrategy
-		}
+		options.PropagationPolicy = o.CascadingStrategy
+
 		if warnClusterScope && info.Mapping.Scope.Name() == meta.RESTScopeNameRoot {
 			o.WarningPrinter.Print("deleting cluster-scoped resources, not scoped to the provided namespace")
 			warnClusterScope = false
