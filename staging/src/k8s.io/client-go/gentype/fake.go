@@ -20,6 +20,7 @@ import (
 	"context"
 	json "encoding/json"
 	"fmt"
+	"net/http"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -28,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	types "k8s.io/apimachinery/pkg/types"
 	watch "k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/rest"
 	testing "k8s.io/client-go/testing"
 )
 
@@ -227,6 +229,16 @@ func (c *FakeClient[T]) Delete(ctx context.Context, name string, opts metav1.Del
 	_, err := c.Fake.
 		Invokes(testing.NewDeleteActionWithOptions(c.resource, c.ns, name, opts), c.newObject())
 	return err
+}
+
+// DeleteWithResult takes name of the resource and deletes it. Returns an error if one occurs, or a rest.Result on success.
+func (c *FakeClient[T]) DeleteWithResult(ctx context.Context, name string, opts metav1.DeleteOptions) (rest.Result, error) {
+	obj, err := c.Fake.
+		Invokes(testing.NewDeleteActionWithOptions(c.resource, c.ns, name, opts), &metav1.Status{})
+	if err != nil {
+		return rest.NewResultWithObject(nil, err, http.StatusInternalServerError), err
+	}
+	return rest.NewResultWithObject(obj, nil, http.StatusOK), nil
 }
 
 // DeleteCollection deletes a collection of objects.

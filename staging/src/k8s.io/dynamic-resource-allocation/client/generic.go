@@ -26,6 +26,7 @@ import (
 	types "k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	watch "k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/rest"
 	drav1beta1 "k8s.io/dynamic-resource-allocation/api/v1beta1"
 	drav1beta2 "k8s.io/dynamic-resource-allocation/api/v1beta2"
 	"k8s.io/klog/v2"
@@ -67,6 +68,7 @@ type funcs[T, TL, TAC any] interface {
 	Create(context.Context, *T, metav1.CreateOptions) (*T, error)
 	Update(context.Context, *T, metav1.UpdateOptions) (*T, error)
 	Delete(context.Context, string, metav1.DeleteOptions) error
+	DeleteWithResult(context.Context, string, metav1.DeleteOptions) (rest.Result, error)
 	DeleteCollection(context.Context, metav1.DeleteOptions, metav1.ListOptions) error
 	Get(context.Context, string, metav1.GetOptions) (*T, error)
 	List(context.Context, metav1.ListOptions) (*TL, error)
@@ -147,6 +149,20 @@ func (t *convertingClient[NP, N, NL, NAC, OP, O, OL, OAC, O2P, O2, O2L, O2AC]) D
 	})
 	_, err := apis.run()
 	return err
+}
+
+func (t *convertingClient[NP, N, NL, NAC, OP, O, OL, OAC, O2P, O2, O2L, O2AC]) DeleteWithResult(ctx context.Context, name string, opts metav1.DeleteOptions) (rest.Result, error) {
+	apis := newCall(t.c, func(currentAPI int32) (rest.Result, error) {
+		switch currentAPI {
+		case useV1beta1API:
+			return t.v1beta1.DeleteWithResult(ctx, name, opts)
+		case useV1beta2API:
+			return t.v1beta2.DeleteWithResult(ctx, name, opts)
+		default:
+			return t.native.DeleteWithResult(ctx, name, opts)
+		}
+	})
+	return apis.run()
 }
 
 func (t *convertingClient[NP, N, NL, NAC, OP, O, OL, OAC, O2P, O2, O2L, O2AC]) DeleteCollection(ctx context.Context, opts metav1.DeleteOptions, listOpts metav1.ListOptions) error {

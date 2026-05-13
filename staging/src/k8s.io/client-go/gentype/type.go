@@ -258,6 +258,17 @@ func (c *Client[T]) Delete(ctx context.Context, name string, opts metav1.DeleteO
 		Error()
 }
 
+// DeleteWithResult takes name of the resource and deletes it. Returns an error if one occurs, or a rest.Result on success.
+func (c *Client[T]) DeleteWithResult(ctx context.Context, name string, opts metav1.DeleteOptions) (rest.Result, error) {
+	return c.client.Delete().
+		UseProtobufAsDefaultIfPreferred(c.prefersProtobuf).
+		NamespaceIfScoped(c.namespace, c.namespace != "").
+		Resource(c.resource).
+		Name(name).
+		Body(&opts).
+		Do(ctx), nil
+}
+
 // DeleteCollection deletes a collection of objects.
 func (l *alsoLister[T, L]) DeleteCollection(ctx context.Context, opts metav1.DeleteOptions, listOpts metav1.ListOptions) error {
 	var timeout time.Duration
