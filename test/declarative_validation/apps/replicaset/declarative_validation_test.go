@@ -17,19 +17,29 @@ limitations under the License.
 package replicaset
 
 import (
+	"context"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/operation"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/test/coverage"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
+	"k8s.io/apiserver/pkg/features"
+	"k8s.io/apiserver/pkg/registry/rest"
+	utilfeature "k8s.io/apiserver/pkg/util/feature"
+	validationmetrics "k8s.io/apiserver/pkg/validation"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
+	"k8s.io/component-base/metrics/legacyregistry"
+	"k8s.io/component-base/metrics/testutil"
 	apitesting "k8s.io/kubernetes/pkg/api/testing"
 	"k8s.io/kubernetes/pkg/apis/apps"
 	api "k8s.io/kubernetes/pkg/apis/core"
+	registry "k8s.io/kubernetes/pkg/registry/apps/replicaset"
 	"k8s.io/utils/ptr"
 )
-
-var apiVersions = []string{"v1"}
 
 func TestDeclarativeValidate(t *testing.T) {
 	for _, apiVersion := range apiVersions {
@@ -45,18 +55,58 @@ func TestDeclarativeValidate(t *testing.T) {
 			testCases := map[string]struct {
 				input        apps.ReplicaSet
 				expectedErrs field.ErrorList
+				allRulesOnly bool
 			}{
 				"valid": {
 					input: mkValidReplicaSet(),
 				},
+				"selector required": {
+					input: mkValidReplicaSet(tweakSelector(nil)),
+					expectedErrs: field.ErrorList{
+						field.Required(field.NewPath("spec").Child("selector"), "").MarkCoveredByDeclarative().MarkAlpha(),
+						field.Invalid(field.NewPath("spec").Child("template").Child("metadata").Child("labels"), nil, "").MarkFromImperative(),
+					},
+					allRulesOnly: true,
+				},
 			}
 			for name, tc := range testCases {
 				t.Run(name, func(t *testing.T) {
-					apitesting.VerifyValidationEquivalence(t, ctx, &tc.input, Strategy.Validate, tc.expectedErrs)
+					if tc.allRulesOnly {
+						verifyDeclarativeValidateAllRules(t, ctx, apiVersion, &tc.input, tc.expectedErrs)
+						return
+					}
+					apitesting.VerifyValidationEquivalence(t, ctx, &tc.input, registry.Strategy, tc.expectedErrs)
 				})
 			}
 		})
 	}
+}
+
+func verifyDeclarativeValidateAllRules(t *testing.T, ctx context.Context, apiVersion string, input *apps.ReplicaSet, expectedErrs field.ErrorList) {
+	t.Helper()
+
+	testCtx := rest.WithAllDeclarativeEnforcedForTest(ctx)
+	legacyregistry.Reset()
+	defer legacyregistry.Reset()
+	validationmetrics.ResetValidationMetricsInstance()
+	featuregatetesting.SetFeatureGatesDuringTest(t, utilfeature.DefaultFeatureGate, featuregatetesting.FeatureOverrides{
+		features.DeclarativeValidation:     true,
+		features.DeclarativeValidationBeta: true,
+	})
+
+	errs := registry.Strategy.Validate(testCtx, input)
+	errs = registry.Strategy.ValidateDeclaratively(
+		testCtx,
+		input,
+		nil,
+		errs,
+		operation.Create,
+		registry.Strategy.DeclarativeValidationConfig(testCtx, input, nil),
+	)
+
+	field.ErrorMatcher{}.ByType().ByOrigin().ByField().ByValidationStabilityLevel().BySource().Test(t, expectedErrs, errs)
+	coverage.RecordObservedRules(schema.GroupVersionKind{Group: "apps", Version: apiVersion, Kind: "ReplicaSet"}, errs)
+	testutil.AssertVectorCount(t, "apiserver_validation_declarative_validation_mismatch_total", nil, 0)
 }
 
 func TestDeclarativeValidateUpdate(t *testing.T) {
@@ -99,7 +149,7 @@ func TestDeclarativeValidateUpdate(t *testing.T) {
 					})
 					tc.oldObj.ResourceVersion = "1"
 					tc.updateObj.ResourceVersion = "2"
-					apitesting.VerifyUpdateValidationEquivalence(t, ctx, &tc.updateObj, &tc.oldObj, Strategy.ValidateUpdate, tc.expectedErrs)
+					apitesting.VerifyUpdateValidationEquivalence(t, ctx, &tc.updateObj, &tc.oldObj, registry.Strategy, tc.expectedErrs)
 				})
 			}
 		})
@@ -146,4 +196,10 @@ func mkValidReplicaSet(tweaks ...func(*apps.ReplicaSet)) apps.ReplicaSet {
 		tweak(&obj)
 	}
 	return obj
+}
+
+func tweakSelector(selector *metav1.LabelSelector) func(*apps.ReplicaSet) {
+	return func(obj *apps.ReplicaSet) {
+		obj.Spec.Selector = selector
+	}
 }

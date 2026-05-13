@@ -17,20 +17,30 @@ limitations under the License.
 package deployment
 
 import (
+	"context"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/operation"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/test/coverage"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
+	"k8s.io/apiserver/pkg/features"
+	"k8s.io/apiserver/pkg/registry/rest"
+	utilfeature "k8s.io/apiserver/pkg/util/feature"
+	validationmetrics "k8s.io/apiserver/pkg/validation"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
+	"k8s.io/component-base/metrics/legacyregistry"
+	"k8s.io/component-base/metrics/testutil"
 	apitesting "k8s.io/kubernetes/pkg/api/testing"
 	"k8s.io/kubernetes/pkg/apis/apps"
 	api "k8s.io/kubernetes/pkg/apis/core"
+	registry "k8s.io/kubernetes/pkg/registry/apps/deployment"
 	"k8s.io/utils/ptr"
 )
-
-var apiVersions = []string{"v1"}
 
 func TestDeclarativeValidate(t *testing.T) {
 	for _, apiVersion := range apiVersions {
@@ -46,18 +56,65 @@ func TestDeclarativeValidate(t *testing.T) {
 			testCases := map[string]struct {
 				input        apps.Deployment
 				expectedErrs field.ErrorList
+				skipVersions []string
+				allRulesOnly bool
 			}{
 				"valid": {
 					input: mkValidDeployment(),
 				},
+				"selector required": {
+					input: mkValidDeployment(tweakSelector(nil)),
+					expectedErrs: field.ErrorList{
+						field.Required(field.NewPath("spec").Child("selector"), "").MarkCoveredByDeclarative().MarkAlpha(),
+						field.Invalid(field.NewPath("spec").Child("template").Child("metadata").Child("labels"), nil, "").MarkFromImperative(),
+					},
+					skipVersions: []string{"v1beta1"},
+					allRulesOnly: true,
+				},
 			}
 			for name, tc := range testCases {
 				t.Run(name, func(t *testing.T) {
-					apitesting.VerifyValidationEquivalence(t, ctx, &tc.input, Strategy.Validate, tc.expectedErrs)
+					for _, version := range tc.skipVersions {
+						if apiVersion == version {
+							t.Skipf("not applicable to %s", apiVersion)
+						}
+					}
+					if tc.allRulesOnly {
+						verifyDeclarativeValidateAllRules(t, ctx, apiVersion, &tc.input, tc.expectedErrs)
+						return
+					}
+					apitesting.VerifyValidationEquivalence(t, ctx, &tc.input, registry.Strategy, tc.expectedErrs)
 				})
 			}
 		})
 	}
+}
+
+func verifyDeclarativeValidateAllRules(t *testing.T, ctx context.Context, apiVersion string, input *apps.Deployment, expectedErrs field.ErrorList) {
+	t.Helper()
+
+	testCtx := rest.WithAllDeclarativeEnforcedForTest(ctx)
+	legacyregistry.Reset()
+	defer legacyregistry.Reset()
+	validationmetrics.ResetValidationMetricsInstance()
+	featuregatetesting.SetFeatureGatesDuringTest(t, utilfeature.DefaultFeatureGate, featuregatetesting.FeatureOverrides{
+		features.DeclarativeValidation:     true,
+		features.DeclarativeValidationBeta: true,
+	})
+
+	errs := registry.Strategy.Validate(testCtx, input)
+	errs = registry.Strategy.ValidateDeclaratively(
+		testCtx,
+		input,
+		nil,
+		errs,
+		operation.Create,
+		registry.Strategy.DeclarativeValidationConfig(testCtx, input, nil),
+	)
+
+	field.ErrorMatcher{}.ByType().ByOrigin().ByField().ByValidationStabilityLevel().BySource().Test(t, expectedErrs, errs)
+	coverage.RecordObservedRules(schema.GroupVersionKind{Group: "apps", Version: apiVersion, Kind: "Deployment"}, errs)
+	testutil.AssertVectorCount(t, "apiserver_validation_declarative_validation_mismatch_total", nil, 0)
 }
 
 func TestDeclarativeValidateUpdate(t *testing.T) {
@@ -100,7 +157,7 @@ func TestDeclarativeValidateUpdate(t *testing.T) {
 					})
 					tc.oldObj.ResourceVersion = "1"
 					tc.updateObj.ResourceVersion = "2"
-					apitesting.VerifyUpdateValidationEquivalence(t, ctx, &tc.updateObj, &tc.oldObj, Strategy.ValidateUpdate, tc.expectedErrs)
+					apitesting.VerifyUpdateValidationEquivalence(t, ctx, &tc.updateObj, &tc.oldObj, registry.Strategy, tc.expectedErrs)
 				})
 			}
 		})
@@ -128,27 +185,8 @@ func mkValidDeployment(tweaks ...func(*apps.Deployment)) apps.Deployment {
 				},
 			},
 			Template: api.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{
-					Labels: map[string]string{"app": "test"},
-				},
-				Spec: api.PodSpec{
-					Containers: []api.Container{
-						{
-							Name:                     "test",
-							Image:                    "test",
-							ImagePullPolicy:          api.PullAlways,
-							TerminationMessagePolicy: api.TerminationMessageReadFile,
-							Resources: api.ResourceRequirements{
-								Requests: api.ResourceList{
-									api.ResourceCPU: resource.MustParse("100m"),
-								},
-							},
-						},
-					},
-					RestartPolicy:                 api.RestartPolicyAlways,
-					DNSPolicy:                     api.DNSClusterFirst,
-					TerminationGracePeriodSeconds: ptr.To[int64](30),
-				},
+				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "test"}},
+				Spec:       mkValidPodSpec(),
 			},
 		},
 	}
@@ -156,4 +194,29 @@ func mkValidDeployment(tweaks ...func(*apps.Deployment)) apps.Deployment {
 		tweak(&obj)
 	}
 	return obj
+}
+
+func mkValidPodSpec() api.PodSpec {
+	return api.PodSpec{
+		Containers: []api.Container{{
+			Name:                     "test",
+			Image:                    "test",
+			ImagePullPolicy:          api.PullAlways,
+			TerminationMessagePolicy: api.TerminationMessageReadFile,
+			Resources: api.ResourceRequirements{
+				Requests: api.ResourceList{
+					api.ResourceCPU: resource.MustParse("100m"),
+				},
+			},
+		}},
+		RestartPolicy:                 api.RestartPolicyAlways,
+		DNSPolicy:                     api.DNSClusterFirst,
+		TerminationGracePeriodSeconds: ptr.To[int64](30),
+	}
+}
+
+func tweakSelector(selector *metav1.LabelSelector) func(*apps.Deployment) {
+	return func(obj *apps.Deployment) {
+		obj.Spec.Selector = selector
+	}
 }
