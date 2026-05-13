@@ -17,6 +17,7 @@ limitations under the License.
 package statefulset
 
 import (
+	"context"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/api/operation"
@@ -60,51 +61,63 @@ func testDeclarativeValidate(t *testing.T, apiVersion string) {
 	testCases := map[string]struct {
 		input        apps.StatefulSet
 		expectedErrs field.ErrorList
+		skipVersions []string
+		allRulesOnly bool
 	}{
 		"valid": {
 			input: mkValidStatefulSet(),
 		},
+		"selector required": {
+			input: mkValidStatefulSet(tweakSelectorLabels(nil)),
+			expectedErrs: field.ErrorList{
+				field.Required(field.NewPath("spec").Child("selector"), "").MarkCoveredByDeclarative().MarkAlpha(),
+				field.Invalid(field.NewPath("spec").Child("template").Child("metadata").Child("labels"), nil, "").MarkFromImperative(),
+			},
+			skipVersions: []string{"v1beta1"},
+			allRulesOnly: true,
+		},
 	}
 	for k, tc := range testCases {
 		t.Run(k, func(t *testing.T) {
+			for _, version := range tc.skipVersions {
+				if apiVersion == version {
+					t.Skipf("not applicable to %s", apiVersion)
+				}
+			}
+			if tc.allRulesOnly {
+				verifyDeclarativeValidateAllRules(t, ctx, apiVersion, &tc.input, tc.expectedErrs)
+				return
+			}
 			apitesting.VerifyValidationEquivalence(t, ctx, &tc.input, registry.Strategy, tc.expectedErrs)
 		})
 	}
 }
 
-func TestDeclarativeValidateSelectorRequired(t *testing.T) {
-	for _, apiVersion := range []string{"v1", "v1beta2"} {
-		t.Run(apiVersion, func(t *testing.T) {
-			ctx := genericapirequest.WithRequestInfo(genericapirequest.NewDefaultContext(), &genericapirequest.RequestInfo{
-				APIGroup:          "apps",
-				APIVersion:        apiVersion,
-				Resource:          "statefulsets",
-				IsResourceRequest: true,
-				Verb:              "create",
-			})
-			testCtx := rest.WithAllDeclarativeEnforcedForTest(ctx)
-			input := mkValidStatefulSet(tweakSelectorLabels(nil))
+func verifyDeclarativeValidateAllRules(t *testing.T, ctx context.Context, apiVersion string, input *apps.StatefulSet, expectedErrs field.ErrorList) {
+	t.Helper()
 
-			legacyregistry.Reset()
-			defer legacyregistry.Reset()
-			validationmetrics.ResetValidationMetricsInstance()
-			featuregatetesting.SetFeatureGatesDuringTest(t, utilfeature.DefaultFeatureGate, featuregatetesting.FeatureOverrides{
-				features.DeclarativeValidation:     true,
-				features.DeclarativeValidationBeta: true,
-			})
+	testCtx := rest.WithAllDeclarativeEnforcedForTest(ctx)
+	legacyregistry.Reset()
+	defer legacyregistry.Reset()
+	validationmetrics.ResetValidationMetricsInstance()
+	featuregatetesting.SetFeatureGatesDuringTest(t, utilfeature.DefaultFeatureGate, featuregatetesting.FeatureOverrides{
+		features.DeclarativeValidation:     true,
+		features.DeclarativeValidationBeta: true,
+	})
 
-			errs := registry.Strategy.Validate(testCtx, &input)
-			errs = registry.Strategy.ValidateDeclaratively(testCtx, &input, nil, errs, operation.Create, registry.Strategy.DeclarativeValidationConfig(testCtx, &input, nil))
+	errs := registry.Strategy.Validate(testCtx, input)
+	errs = registry.Strategy.ValidateDeclaratively(
+		testCtx,
+		input,
+		nil,
+		errs,
+		operation.Create,
+		registry.Strategy.DeclarativeValidationConfig(testCtx, input, nil),
+	)
 
-			expectedErrs := field.ErrorList{
-				field.Required(field.NewPath("spec").Child("selector"), "").MarkAlpha(),
-				field.Invalid(field.NewPath("spec").Child("template").Child("metadata").Child("labels"), nil, "").MarkFromImperative(),
-			}
-			field.ErrorMatcher{}.ByType().ByOrigin().ByField().ByValidationStabilityLevel().BySource().Test(t, expectedErrs, errs)
-			coverage.RecordObservedRules(schema.GroupVersionKind{Group: "apps", Version: apiVersion, Kind: "StatefulSet"}, errs)
-			testutil.AssertVectorCount(t, "apiserver_validation_declarative_validation_mismatch_total", nil, 0)
-		})
-	}
+	field.ErrorMatcher{}.ByType().ByOrigin().ByField().ByValidationStabilityLevel().BySource().Test(t, expectedErrs, errs)
+	coverage.RecordObservedRules(schema.GroupVersionKind{Group: "apps", Version: apiVersion, Kind: "StatefulSet"}, errs)
+	testutil.AssertVectorCount(t, "apiserver_validation_declarative_validation_mismatch_total", nil, 0)
 }
 
 func TestDeclarativeValidateUpdate(t *testing.T) {
