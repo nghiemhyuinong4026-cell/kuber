@@ -283,6 +283,17 @@ func (pl *DynamicResources) PreEnqueue(ctx context.Context, pod *v1.Pod) (status
 // only that pod needs evaluation. Uses util.GetPodFullName to construct the key
 // matching the unschedulablePods podInfoMap format.
 func claimPreQueueingHint(logger klog.Logger, oldObj, newObj interface{}) sets.Set[string] {
+	// Deallocation frees resources that may make other pods schedulable.
+	if oldObj != nil && newObj != nil {
+		if oldClaim, ok := oldObj.(*resourceapi.ResourceClaim); ok {
+			if newClaim, ok := newObj.(*resourceapi.ResourceClaim); ok {
+				if oldClaim.Status.Allocation != nil && newClaim.Status.Allocation == nil {
+					return nil
+				}
+			}
+		}
+	}
+
 	obj := newObj
 	if obj == nil {
 		obj = oldObj
@@ -293,9 +304,7 @@ func claimPreQueueingHint(logger klog.Logger, oldObj, newObj interface{}) sets.S
 	}
 	for _, ref := range claim.OwnerReferences {
 		if ref.Kind == "Pod" && ref.APIVersion == v1.SchemeGroupVersion.String() {
-			return sets.New(schedutil.GetPodFullName(&v1.Pod{
-				ObjectMeta: metav1.ObjectMeta{Name: ref.Name, Namespace: claim.Namespace},
-			}))
+			return sets.New(schedutil.GetPodFullNameFromNamespacedName(types.NamespacedName{Name: ref.Name, Namespace: claim.Namespace}))
 		}
 	}
 	return nil // shared claim — evaluate all pods

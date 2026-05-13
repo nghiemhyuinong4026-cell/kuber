@@ -5082,6 +5082,30 @@ func TestClaimPreQueueingHint(t *testing.T) {
 			newObj:   nil,
 			wantKeys: sets.New("pod-2_ns2"),
 		},
+		"deallocation returns nil to evaluate all pods": {
+			oldObj: &resourceapi.ResourceClaim{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "claim-4",
+					Namespace: "ns1",
+					OwnerReferences: []metav1.OwnerReference{
+						{Kind: "Pod", APIVersion: "v1", Name: "pod-a"},
+					},
+				},
+				Status: resourceapi.ResourceClaimStatus{
+					Allocation: &resourceapi.AllocationResult{},
+				},
+			},
+			newObj: &resourceapi.ResourceClaim{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "claim-4",
+					Namespace: "ns1",
+					OwnerReferences: []metav1.OwnerReference{
+						{Kind: "Pod", APIVersion: "v1", Name: "pod-a"},
+					},
+				},
+			},
+			wantKeys: nil,
+		},
 		"non-claim object returns nil": {
 			newObj:   "not-a-claim",
 			wantKeys: nil,
