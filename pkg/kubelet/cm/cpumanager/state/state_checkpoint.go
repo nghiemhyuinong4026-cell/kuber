@@ -181,7 +181,7 @@ func (sc *stateCheckpoint) restoreState() error {
 	return nil
 }
 
-// loadAndMigrateCheckpointV3 loads the latest checkpoint and migrates it from older versions if needed.
+// loadAndMigrateCheckpointV4 loads the latest checkpoint and migrates it from older versions if needed.
 func (sc *stateCheckpoint) loadAndMigrateCheckpointV4() (*CPUManagerCheckpointV4, error) {
 	sc.logger.Info("trying to load v4 cpu manager checkpoint")
 	checkpointV4 := newCPUManagerCheckpointV4()
