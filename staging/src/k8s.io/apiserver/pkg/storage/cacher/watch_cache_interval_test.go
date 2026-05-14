@@ -28,9 +28,9 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/watch"
-	"k8s.io/client-go/tools/cache"
-
+	"k8s.io/apiserver/pkg/storage"
 	"k8s.io/apiserver/pkg/storage/cacher/store"
+	"k8s.io/client-go/tools/cache"
 )
 
 func intervalFromEvents(events []*watchCacheEvent) *watchCacheInterval {
@@ -394,7 +394,7 @@ func TestCacheIntervalNextFromStore(t *testing.T) {
 		store.Add(elem)
 	}
 
-	wci, err := newCacheIntervalFromStore(rv, store, "", false)
+	wci, err := newCacheIntervalFromStore(rv, store, "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,4 +427,151 @@ func TestCacheIntervalNextFromStore(t *testing.T) {
 	if !wci.buffer.isEmpty() {
 		t.Error("expected cache interval's buffer to be empty")
 	}
+}
+
+func TestListFromStoreWithIndex(t *testing.T) {
+	// Create a store with an index on spec.nodeName via the "f:spec.nodeName" index.
+	nodeNameIndexFunc := func(obj interface{}) ([]string, error) {
+		elem, ok := obj.(*store.Element)
+		if !ok {
+			return nil, fmt.Errorf("not a store element")
+		}
+		return []string{elem.Fields.Get("spec.nodeName")}, nil
+	}
+	indexers := cache.Indexers{"f:spec.nodeName": nodeNameIndexFunc}
+	storeIndexer := cache.NewIndexer(store.ElementKey, indexers)
+
+	// Add pods on different nodes.
+	for i := 0; i < 100; i++ {
+		node := "node-a"
+		if i%2 == 0 {
+			node = "node-b"
+		}
+		pod := makeTestPodDetails(fmt.Sprintf("pod%d", i), uint64(i), node, nil)
+		storeIndexer.Add(makeTestStoreElement(pod))
+	}
+
+	// Query with matchValues for node-a: should return only node-a pods.
+	matchValues := []storage.MatchValue{{IndexName: "f:spec.nodeName", Value: "node-a"}}
+	items, err := listFromStore(storeIndexer, "", matchValues)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 50 {
+		t.Fatalf("expected 50 items for node-a, got %d", len(items))
+	}
+	for _, item := range items {
+		elem := item.(*store.Element)
+		if elem.Fields.Get("spec.nodeName") != "node-a" {
+			t.Errorf("expected node-a, got %s for key %s", elem.Fields.Get("spec.nodeName"), elem.Key)
+		}
+	}
+}
+
+func TestListFromStoreFallback(t *testing.T) {
+	// No matchValues: should fall back to full List().
+	storeIndexer := cache.NewIndexer(store.ElementKey, store.ElementIndexers(nil))
+	for i := 0; i < 10; i++ {
+		pod := makeTestPod(fmt.Sprintf("pod%d", i), uint64(i))
+		storeIndexer.Add(makeTestStoreElement(pod))
+	}
+
+	items, err := listFromStore(storeIndexer, "/prefix/ns/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 10 {
+		t.Fatalf("expected 10 items, got %d", len(items))
+	}
+}
+
+func TestNewCacheIntervalFromStoreWithMatchValues(t *testing.T) {
+	// Create a store with an index on spec.nodeName.
+	nodeNameIndexFunc := func(obj interface{}) ([]string, error) {
+		elem, ok := obj.(*store.Element)
+		if !ok {
+			return nil, fmt.Errorf("not a store element")
+		}
+		return []string{elem.Fields.Get("spec.nodeName")}, nil
+	}
+	indexers := cache.Indexers{"f:spec.nodeName": nodeNameIndexFunc}
+	storeIndexer := cache.NewIndexer(store.ElementKey, indexers)
+
+	// Add 100 pods: 10 on target-node, 90 on other-node.
+	for i := 0; i < 100; i++ {
+		node := "other-node"
+		if i < 10 {
+			node = "target-node"
+		}
+		pod := makeTestPodDetails(fmt.Sprintf("pod%03d", i), uint64(i), node, nil)
+		storeIndexer.Add(makeTestStoreElement(pod))
+	}
+
+	var rv uint64 = 5
+	matchValues := []storage.MatchValue{{IndexName: "f:spec.nodeName", Value: "target-node"}}
+	wci, err := newCacheIntervalFromStore(rv, storeIndexer, "", false, matchValues)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	count := 0
+	for {
+		event, err := wci.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if event == nil {
+			break
+		}
+		count++
+		if event.Type != watch.Added {
+			t.Errorf("expected Added event, got %v", event.Type)
+		}
+		if event.ResourceVersion != rv {
+			t.Errorf("expected rv %d, got %d", rv, event.ResourceVersion)
+		}
+	}
+	if count != 10 {
+		t.Fatalf("expected 10 events for target-node, got %d", count)
+	}
+}
+
+func BenchmarkNewCacheIntervalFromStore(b *testing.B) {
+	const totalPods = 10000
+	const matchingPods = 100
+
+	nodeNameIndexFunc := func(obj interface{}) ([]string, error) {
+		elem, ok := obj.(*store.Element)
+		if !ok {
+			return nil, fmt.Errorf("not a store element")
+		}
+		return []string{elem.Fields.Get("spec.nodeName")}, nil
+	}
+	indexers := cache.Indexers{"f:spec.nodeName": nodeNameIndexFunc}
+	storeIndexer := cache.NewIndexer(store.ElementKey, indexers)
+
+	for i := 0; i < totalPods; i++ {
+		node := "other-node"
+		if i < matchingPods {
+			node = "target-node"
+		}
+		pod := makeTestPodDetails(fmt.Sprintf("pod%05d", i), uint64(i), node, nil)
+		storeIndexer.Add(makeTestStoreElement(pod))
+	}
+
+	var rv uint64 = 1
+	matchValues := []storage.MatchValue{{IndexName: "f:spec.nodeName", Value: "target-node"}}
+
+	b.Run("WithMatchValues", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			newCacheIntervalFromStore(rv, storeIndexer, "", false, matchValues)
+		}
+	})
+	b.Run("WithoutMatchValues", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			newCacheIntervalFromStore(rv, storeIndexer, "", false, nil)
+		}
+	})
 }
