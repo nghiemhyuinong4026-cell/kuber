@@ -61,7 +61,6 @@ func testDeclarativeValidate(t *testing.T, apiVersion string) {
 	testCases := map[string]struct {
 		input        apps.StatefulSet
 		expectedErrs field.ErrorList
-		skipVersions []string
 		allRulesOnly bool
 	}{
 		"valid": {
@@ -73,17 +72,11 @@ func testDeclarativeValidate(t *testing.T, apiVersion string) {
 				field.Required(field.NewPath("spec").Child("selector"), "").MarkCoveredByDeclarative().MarkAlpha(),
 				field.Invalid(field.NewPath("spec").Child("template").Child("metadata").Child("labels"), nil, "").MarkFromImperative(),
 			},
-			skipVersions: []string{"v1beta1"},
 			allRulesOnly: true,
 		},
 	}
 	for k, tc := range testCases {
 		t.Run(k, func(t *testing.T) {
-			for _, version := range tc.skipVersions {
-				if apiVersion == version {
-					t.Skipf("not applicable to %s", apiVersion)
-				}
-			}
 			if tc.allRulesOnly {
 				verifyDeclarativeValidateAllRules(t, ctx, apiVersion, &tc.input, tc.expectedErrs)
 				return

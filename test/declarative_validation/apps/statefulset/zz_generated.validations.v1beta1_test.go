@@ -35,6 +35,7 @@ func init() {
 			},
 			"spec.selector": {
 				{ErrorType: "FieldValueInvalid", Origin: "immutable"},
+				{ErrorType: "FieldValueRequired"},
 			},
 			"spec.serviceName": {
 				{ErrorType: "FieldValueInvalid", Origin: "immutable"},
