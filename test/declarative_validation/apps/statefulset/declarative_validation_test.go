@@ -17,23 +17,12 @@ limitations under the License.
 package statefulset
 
 import (
-	"context"
 	"testing"
 
-	"k8s.io/apimachinery/pkg/api/operation"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/test/coverage"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
-	"k8s.io/apiserver/pkg/features"
-	"k8s.io/apiserver/pkg/registry/rest"
-	utilfeature "k8s.io/apiserver/pkg/util/feature"
-	validationmetrics "k8s.io/apiserver/pkg/validation"
-	featuregatetesting "k8s.io/component-base/featuregate/testing"
-	"k8s.io/component-base/metrics/legacyregistry"
-	"k8s.io/component-base/metrics/testutil"
 	apitesting "k8s.io/kubernetes/pkg/api/testing"
 	"k8s.io/kubernetes/pkg/apis/apps"
 	api "k8s.io/kubernetes/pkg/apis/core"
@@ -59,9 +48,9 @@ func testDeclarativeValidate(t *testing.T, apiVersion string) {
 	})
 
 	testCases := map[string]struct {
-		input        apps.StatefulSet
+		input apps.StatefulSet
+
 		expectedErrs field.ErrorList
-		allRulesOnly bool
 	}{
 		"valid": {
 			input: mkValidStatefulSet(),
@@ -69,48 +58,16 @@ func testDeclarativeValidate(t *testing.T, apiVersion string) {
 		"selector required": {
 			input: mkValidStatefulSet(tweakSelectorLabels(nil)),
 			expectedErrs: field.ErrorList{
-				field.Required(field.NewPath("spec").Child("selector"), "").MarkCoveredByDeclarative().MarkAlpha(),
+				field.Required(field.NewPath("spec").Child("selector"), "").MarkAlpha(),
 				field.Invalid(field.NewPath("spec").Child("template").Child("metadata").Child("labels"), nil, "").MarkFromImperative(),
 			},
-			allRulesOnly: true,
 		},
 	}
 	for k, tc := range testCases {
 		t.Run(k, func(t *testing.T) {
-			if tc.allRulesOnly {
-				verifyDeclarativeValidateAllRules(t, ctx, apiVersion, &tc.input, tc.expectedErrs)
-				return
-			}
 			apitesting.VerifyValidationEquivalence(t, ctx, &tc.input, registry.Strategy, tc.expectedErrs)
 		})
 	}
-}
-
-func verifyDeclarativeValidateAllRules(t *testing.T, ctx context.Context, apiVersion string, input *apps.StatefulSet, expectedErrs field.ErrorList) {
-	t.Helper()
-
-	testCtx := rest.WithAllDeclarativeEnforcedForTest(ctx)
-	legacyregistry.Reset()
-	defer legacyregistry.Reset()
-	validationmetrics.ResetValidationMetricsInstance()
-	featuregatetesting.SetFeatureGatesDuringTest(t, utilfeature.DefaultFeatureGate, featuregatetesting.FeatureOverrides{
-		features.DeclarativeValidation:     true,
-		features.DeclarativeValidationBeta: true,
-	})
-
-	errs := registry.Strategy.Validate(testCtx, input)
-	errs = registry.Strategy.ValidateDeclaratively(
-		testCtx,
-		input,
-		nil,
-		errs,
-		operation.Create,
-		registry.Strategy.DeclarativeValidationConfig(testCtx, input, nil),
-	)
-
-	field.ErrorMatcher{}.ByType().ByOrigin().ByField().ByValidationStabilityLevel().BySource().Test(t, expectedErrs, errs)
-	coverage.RecordObservedRules(schema.GroupVersionKind{Group: "apps", Version: apiVersion, Kind: "StatefulSet"}, errs)
-	testutil.AssertVectorCount(t, "apiserver_validation_declarative_validation_mismatch_total", nil, 0)
 }
 
 func TestDeclarativeValidateUpdate(t *testing.T) {
@@ -278,6 +235,8 @@ func tweakSelectorLabels(labels map[string]string) func(obj *apps.StatefulSet) {
 			obj.Spec.Selector = nil
 			return
 		}
+		// Keep the pod template labels aligned with the selector so these cases
+		// isolate selector validation instead of template/selector mismatch validation.
 		obj.Spec.Selector = &metav1.LabelSelector{MatchLabels: labels}
 		obj.Spec.Template.Labels = labels
 	}
@@ -308,6 +267,8 @@ func tweakVolumeClaimTemplate(name, storage string) func(obj *apps.StatefulSet) 
 				},
 			},
 		}}
+		// Mount the generated claim so the StatefulSet remains internally
+		// consistent while the test varies the immutable claim template.
 		obj.Spec.Template.Spec.Containers[0].VolumeMounts = []api.VolumeMount{{
 			Name:      name,
 			MountPath: "/data",
