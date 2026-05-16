@@ -32,6 +32,7 @@ func init() {
 		coverage.FieldRules{
 			"spec.selector": {
 				{ErrorType: "FieldValueInvalid", Origin: "immutable"},
+				{ErrorType: "FieldValueRequired"},
 			},
 		},
 	)
