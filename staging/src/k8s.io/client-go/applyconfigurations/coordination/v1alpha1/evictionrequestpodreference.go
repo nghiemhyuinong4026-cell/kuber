@@ -22,11 +22,12 @@ import (
 	types "k8s.io/apimachinery/pkg/types"
 )
 
-// PodReferenceApplyConfiguration represents a declarative configuration of the PodReference type for use
+// EvictionRequestPodReferenceApplyConfiguration represents a declarative configuration of the EvictionRequestPodReference type for use
 // with apply.
 //
-// PodReference contains enough information to locate the referenced pod inside the same namespace.
-type PodReferenceApplyConfiguration struct {
+// EvictionRequestPodReference contains enough information to locate the referenced pod inside the
+// same namespace.
+type EvictionRequestPodReferenceApplyConfiguration struct {
 	// name of the target.
 	// This field is required.
 	Name *string `json:"name,omitempty"`
@@ -36,16 +37,16 @@ type PodReferenceApplyConfiguration struct {
 	UID *types.UID `json:"uid,omitempty"`
 }
 
-// PodReferenceApplyConfiguration constructs a declarative configuration of the PodReference type for use with
+// EvictionRequestPodReferenceApplyConfiguration constructs a declarative configuration of the EvictionRequestPodReference type for use with
 // apply.
-func PodReference() *PodReferenceApplyConfiguration {
-	return &PodReferenceApplyConfiguration{}
+func EvictionRequestPodReference() *EvictionRequestPodReferenceApplyConfiguration {
+	return &EvictionRequestPodReferenceApplyConfiguration{}
 }
 
 // WithName sets the Name field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Name field is set to the value of the last call.
-func (b *PodReferenceApplyConfiguration) WithName(value string) *PodReferenceApplyConfiguration {
+func (b *EvictionRequestPodReferenceApplyConfiguration) WithName(value string) *EvictionRequestPodReferenceApplyConfiguration {
 	b.Name = &value
 	return b
 }
@@ -53,7 +54,7 @@ func (b *PodReferenceApplyConfiguration) WithName(value string) *PodReferenceApp
 // WithUID sets the UID field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the UID field is set to the value of the last call.
-func (b *PodReferenceApplyConfiguration) WithUID(value types.UID) *PodReferenceApplyConfiguration {
+func (b *EvictionRequestPodReferenceApplyConfiguration) WithUID(value types.UID) *EvictionRequestPodReferenceApplyConfiguration {
 	b.UID = &value
 	return b
 }
