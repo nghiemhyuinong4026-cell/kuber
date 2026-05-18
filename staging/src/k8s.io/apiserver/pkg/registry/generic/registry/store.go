@@ -19,6 +19,7 @@ package registry
 import (
 	"context"
 	"fmt"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -308,19 +309,18 @@ func NoNamespaceKeyFunc(ctx context.Context, prefix string, name string) (string
 }
 
 type storeKeyFuncs struct {
-	// storageRootKeyFunc returns the resource-relative storage path prefix for
+	// keyRootFunc returns the resource-relative key prefix for
 	// list and watch requests, for example "/pods" or "/pods/<namespace>".
-	storageRootKeyFunc func(ctx context.Context) string
-	// storageKeyFunc returns the resource-relative storage path for one object,
-	// for example "/pods/<namespace>/<name>" or "/pods/<name>".
-	storageKeyFunc func(ctx context.Context, name string) (string, error)
-	// cacheKeyFunc returns the resource-relative storage path for one object.
-	// It is passed to cache layers that receive objects instead of request
-	// contexts, so it derives the namespace and name from object metadata.
+	keyRootFunc func(ctx context.Context) string
+	// keyFunc returns a resource-relative key for a single object.
+	keyFunc func(ctx context.Context, name string) (string, error)
+	// cacheKeyFunc returns the resource-relative key used by the watch cache.
 	cacheKeyFunc func(obj runtime.Object) (string, error)
+	// storageReverseKeyFunc reverses a storage key.
+	storageReverseKeyFunc storage.ReverseKeyFunc
 }
 
-func defaultStoreKeyFuncs(prefix string, isNamespaced bool) storeKeyFuncs {
+func defaultStoreKeyFuncs(prefix, storageKeyPrefix string, isNamespaced bool) storeKeyFuncs {
 	if isNamespaced {
 		return newStoreKeyFuncs(
 			isNamespaced,
@@ -330,6 +330,7 @@ func defaultStoreKeyFuncs(prefix string, isNamespaced bool) storeKeyFuncs {
 			func(ctx context.Context, name string) (string, error) {
 				return NamespaceKeyFunc(ctx, prefix, name)
 			},
+			NamespaceReverseKeyFunc(storageKeyPrefix),
 		)
 	}
 
@@ -341,17 +342,19 @@ func defaultStoreKeyFuncs(prefix string, isNamespaced bool) storeKeyFuncs {
 		func(ctx context.Context, name string) (string, error) {
 			return NoNamespaceKeyFunc(ctx, prefix, name)
 		},
+		NoNamespaceReverseKeyFunc(storageKeyPrefix),
 	)
 }
 
 func newStoreKeyFuncs(
 	isNamespaced bool,
-	storageRootKeyFunc func(ctx context.Context) string,
-	storageKeyFunc func(ctx context.Context, name string) (string, error),
+	keyRootFunc func(ctx context.Context) string,
+	keyFunc func(ctx context.Context, name string) (string, error),
+	storageReverseKeyFunc storage.ReverseKeyFunc,
 ) storeKeyFuncs {
 	return storeKeyFuncs{
-		storageRootKeyFunc: storageRootKeyFunc,
-		storageKeyFunc:     storageKeyFunc,
+		keyRootFunc: keyRootFunc,
+		keyFunc:     keyFunc,
 		cacheKeyFunc: func(obj runtime.Object) (string, error) {
 			accessor, err := meta.Accessor(obj)
 			if err != nil {
@@ -362,8 +365,49 @@ func newStoreKeyFuncs(
 			if isNamespaced {
 				ctx = genericapirequest.WithNamespace(ctx, accessor.GetNamespace())
 			}
-			return storageKeyFunc(ctx, accessor.GetName())
+			return keyFunc(ctx, accessor.GetName())
 		},
+		storageReverseKeyFunc: storageReverseKeyFunc,
+	}
+}
+
+// NoNamespaceReverseKeyFunc recovers the name for cluster-scoped resources.
+func NoNamespaceReverseKeyFunc(prefix string) storage.ReverseKeyFunc {
+	if !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	return func(key storage.StorageKey) (name string, namespace string, err error) {
+		keyString := string(key)
+		if !strings.HasPrefix(keyString, prefix) {
+			err = fmt.Errorf("invalid key %q, expecting prefix %q", keyString, prefix)
+			return
+		}
+		name = keyString[len(prefix):]
+		if len(name) == 0 || strings.Contains(name, "/") {
+			err = fmt.Errorf("invalid key %q, expected name after prefix %q", keyString, prefix)
+			return
+		}
+		return name, "", nil
+	}
+}
+
+// NamespaceReverseKeyFunc recovers the namespace and name for namespaced resources.
+func NamespaceReverseKeyFunc(prefix string) storage.ReverseKeyFunc {
+	if !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	return func(key storage.StorageKey) (name string, namespace string, err error) {
+		keyString := string(key)
+		if !strings.HasPrefix(keyString, prefix) {
+			err = fmt.Errorf("invalid key %q, expecting prefix %q", keyString, prefix)
+			return
+		}
+		tokens := strings.Split(keyString[len(prefix):], "/")
+		if len(tokens) != 2 {
+			err = fmt.Errorf("invalid key %q, expected namespace/name after prefix %q", keyString, prefix)
+			return
+		}
+		return tokens[1], tokens[0], nil
 	}
 }
 
@@ -1651,13 +1695,17 @@ func (e *Store) CompleteWithOptions(options *generic.StoreOptions) error {
 	}
 
 	var keyFuncs storeKeyFuncs
-	if e.KeyRootFunc == nil && e.KeyFunc == nil {
-		keyFuncs = defaultStoreKeyFuncs(prefix, isNamespaced)
-	} else {
-		keyFuncs = newStoreKeyFuncs(isNamespaced, e.KeyRootFunc, e.KeyFunc)
+	storageKeyPrefix := prefix
+	if opts.StorageConfig != nil {
+		storageKeyPrefix = path.Join("/", opts.StorageConfig.Prefix, prefix)
 	}
-	e.KeyRootFunc = keyFuncs.storageRootKeyFunc
-	e.KeyFunc = keyFuncs.storageKeyFunc
+	if e.KeyRootFunc == nil && e.KeyFunc == nil {
+		keyFuncs = defaultStoreKeyFuncs(prefix, storageKeyPrefix, isNamespaced)
+	} else {
+		keyFuncs = newStoreKeyFuncs(isNamespaced, e.KeyRootFunc, e.KeyFunc, nil)
+	}
+	e.KeyRootFunc = keyFuncs.keyRootFunc
+	e.KeyFunc = keyFuncs.keyFunc
 
 	if e.DeleteCollectionWorkers == 0 {
 		e.DeleteCollectionWorkers = opts.DeleteCollectionWorkers
@@ -1682,6 +1730,7 @@ func (e *Store) CompleteWithOptions(options *generic.StoreOptions) error {
 			opts.StorageConfig,
 			prefix,
 			keyFuncs.cacheKeyFunc,
+			keyFuncs.storageReverseKeyFunc,
 			e.NewFunc,
 			e.NewListFunc,
 			attrFunc,
