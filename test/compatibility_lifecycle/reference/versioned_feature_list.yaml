@@ -1443,6 +1443,12 @@
     lockToDefault: false
     preRelease: Alpha
     version: "1.11"
+- name: RangeStream
+  versionedSpecs:
+  - default: true
+    lockToDefault: false
+    preRelease: Beta
+    version: "1.37"
 - name: RecoverVolumeExpansionFailure
   versionedSpecs:
   - default: false

@@ -234,6 +234,16 @@ type grpcError interface {
 	GRPCStatus() *grpcstatus.Status
 }
 
+// isUnimplementedErr reports whether err is a gRPC Unimplemented status,
+// which the etcd server returns for RPCs (e.g. RangeStream) it does not support.
+func isUnimplementedErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	s, ok := grpcstatus.FromError(err)
+	return ok && s.Code() == grpccodes.Unimplemented
+}
+
 func isCancelError(err error) bool {
 	if err == nil {
 		return false
@@ -291,6 +301,16 @@ func (wc *watchChan) RequestWatchProgress() error {
 // The revision to watch will be set to the revision in response.
 // All events sent will have isCreated=true
 func (wc *watchChan) sync() error {
+	if wc.recursive && utilfeature.DefaultFeatureGate.Enabled(features.RangeStream) {
+		err := wc.syncStream()
+		if err == nil {
+			return nil
+		}
+		if !isUnimplementedErr(err) {
+			return interpretListError(err, true, wc.key, wc.key)
+		}
+		klog.Warningf("etcd server does not support RangeStream for %v; falling back to paginated list", wc.watcher.groupResource)
+	}
 	opts := []clientv3.OpOption{}
 	if wc.recursive {
 		opts = append(opts, clientv3.WithLimit(defaultWatcherMaxLimit))
@@ -345,6 +365,39 @@ func (wc *watchChan) sync() error {
 			opts = append(opts, clientv3.WithRev(withRev))
 		}
 	}
+}
+
+// syncStream is the RangeStream variant of sync used when the RangeStream
+// feature gate is enabled for recursive watches. It consumes the full range
+// in a single streamed call rather than paginating with Limit.
+func (wc *watchChan) syncStream() error {
+	opts := []clientv3.OpOption{
+		clientv3.WithRange(clientv3.GetPrefixRangeEnd(wc.key)),
+	}
+	startTime := time.Now()
+	streamResp, err := wc.watcher.client.KV.GetStream(wc.ctx, wc.key, opts...)
+	metrics.RecordEtcdRequest("listStream", wc.watcher.groupResource, err, startTime)
+	if err != nil {
+		return err
+	}
+
+	var streamRev int64
+	for r := range streamResp {
+		if err := r.Err(); err != nil {
+			return err
+		}
+		rangeResp := r.RangeResponse
+		for i, kv := range rangeResp.Kvs {
+			wc.queueEvent(parseKV(kv))
+			rangeResp.Kvs[i] = nil
+		}
+		if streamRev == 0 && rangeResp.Header != nil {
+			streamRev = rangeResp.Header.Revision
+		}
+	}
+
+	wc.initialRev = streamRev
+	return nil
 }
 
 func logWatchChannelErr(err error) {
