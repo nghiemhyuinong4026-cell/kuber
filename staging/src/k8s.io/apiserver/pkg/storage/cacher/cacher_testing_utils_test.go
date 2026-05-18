@@ -61,7 +61,7 @@ func init() {
 	utilruntime.Must(metav1.AddMetaToScheme(scheme))
 	scheme.AddUnversionedTypes(corev1.SchemeGroupVersion, &metav1.Status{})
 	pb := protobuf.NewSerializer(scheme, scheme)
-	corev1ProtoCodec = codecs.CodecForVersions(pb, pb, schema.GroupVersions{corev1.SchemeGroupVersion}, nil)
+	corev1ProtoCodec = codecs.CodecForVersions(pb, pb, schema.GroupVersions{corev1.SchemeGroupVersion}, schema.GroupVersions{corev1.SchemeGroupVersion})
 	examplev1ProtoCodec = codecs.CodecForVersions(pb, pb, schema.GroupVersions{examplev1.SchemeGroupVersion}, nil)
 }
 
@@ -150,6 +150,46 @@ func getCorev1PodAttrs(obj runtime.Object) (labels.Set, fields.Set, error) {
 		"status.phase":       string(pod.Status.Phase),
 	}
 	return labels.Set(pod.Labels), fs, nil
+}
+
+func newCorev1SecretEtcdTestStorage(t testing.TB) (*etcd3testing.EtcdTestServer, storage.Interface) {
+	cfg := testserver.NewTestConfig(t)
+	cfg.QuotaBackendBytes = 4 << 30 // 4 GiB; comfortably above 1k × 1 MiB seed
+	server := &etcd3testing.EtcdTestServer{V3Client: testserver.RunEtcd(t, cfg)}
+	versioner := storage.APIObjectVersioner{}
+	compactor := etcd3.NewCompactor(server.V3Client.Client, 0, clock.RealClock{}, nil)
+	t.Cleanup(compactor.Stop)
+	s, err := etcd3.New(
+		server.V3Client,
+		compactor,
+		corev1ProtoCodec,
+		func() runtime.Object { return &corev1.Secret{} },
+		func() runtime.Object { return &corev1.SecretList{} },
+		etcd3testing.PathPrefix(),
+		"/secrets/",
+		schema.GroupResource{Resource: "secrets"},
+		identity.NewEncryptCheckTransformer(),
+		etcd3.NewDefaultLeaseManagerConfig(),
+		etcd3.NewDefaultDecoder(corev1ProtoCodec, versioner),
+		versioner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return server, s
+}
+
+func getCorev1SecretAttrs(obj runtime.Object) (labels.Set, fields.Set, error) {
+	secret, ok := obj.(*corev1.Secret)
+	if !ok {
+		return nil, nil, fmt.Errorf("not a secret")
+	}
+	fs := fields.Set{
+		"metadata.name":      secret.Name,
+		"metadata.namespace": secret.Namespace,
+		"type":               string(secret.Type),
+	}
+	return labels.Set(secret.Labels), fs, nil
 }
 
 func compactWatch(c *CacheDelegator, client *clientv3.Client) storagetesting.Compaction {
