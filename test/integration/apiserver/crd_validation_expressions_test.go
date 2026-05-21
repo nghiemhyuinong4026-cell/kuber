@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextensionsv1beta1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1beta1"
@@ -30,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/json"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apiserver/pkg/storage/names"
 	"k8s.io/client-go/dynamic"
 	apiservertesting "k8s.io/kubernetes/cmd/kube-apiserver/app/testing"
@@ -711,15 +713,33 @@ func TestCustomResourceValidatorsWithSchemaConversion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Make an unrelated update to the previous persisted CR instance to make sure CRD handler doesn't panic
-	oldCR, err := crClient.Get(context.TODO(), name1, metav1.GetOptions{})
+	// Make an unrelated update to the previous persisted CR instance in a loop to wait for the CRD handler update to propagate
+	var lastErr error
+	err = wait.PollUntilContextTimeout(context.TODO(), 100*time.Millisecond, 15*time.Second, true, func(ctx context.Context) (bool, error) {
+		oldCR, err := crClient.Get(ctx, name1, metav1.GetOptions{})
+		if err != nil {
+			return false, err
+		}
+		if oldCR.Object["metadata"].(map[string]interface{})["labels"] == nil {
+			oldCR.Object["metadata"].(map[string]interface{})["labels"] = map[string]interface{}{}
+		}
+		oldCR.Object["metadata"].(map[string]interface{})["labels"].(map[string]interface{})["key"] = names.SimpleNameGenerator.GenerateName("value-")
+		_, updateErr := crClient.Update(ctx, oldCR, metav1.UpdateOptions{})
+		if updateErr == nil {
+			// CRD update hasn't propagated yet
+			return false, nil
+		}
+		if strings.Contains(updateErr.Error(), "rule compiler initialization error: failed to convert to declType for CEL validation rules") {
+			// CRD update successfully propagated
+			lastErr = updateErr
+			return true, nil
+		}
+		// Unexpected error, but we'll retry
+		lastErr = updateErr
+		return false, nil
+	})
 	if err != nil {
-		t.Fatal(err)
-	}
-	oldCR.Object["metadata"].(map[string]interface{})["labels"] = map[string]interface{}{"key": "value"}
-	_, err = crClient.Update(context.TODO(), oldCR, metav1.UpdateOptions{})
-	if err == nil || !strings.Contains(err.Error(), "rule compiler initialization error: failed to convert to declType for CEL validation rules") {
-		t.Fatalf("expect error to contain \rule compiler initialization error: failed to convert to declType for CEL validation rules\" but get: %v", err)
+		t.Fatalf("expect error to contain \"rule compiler initialization error: failed to convert to declType for CEL validation rules\" but get: %v", lastErr)
 	}
 	// Create another CR instance with an array and be rejected
 	name2 := names.SimpleNameGenerator.GenerateName("cr-2")
