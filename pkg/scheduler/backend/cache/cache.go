@@ -210,9 +210,6 @@ func (cache *cacheImpl) UpdateSnapshot(logger klog.Logger, nodeSnapshot *Snapsho
 	// status from having pods with required anti-affinity to NOT having pods with required
 	// anti-affinity or the other way around.
 	updateNodesHavePodsWithRequiredAntiAffinity := false
-	// usedPVCSet must be re-created whenever the head node generation is greater than
-	// last snapshot generation.
-	updateUsedPVCSet := false
 
 	// Forget all assumed pods from a previous snapshot version.
 	// This is a safety check in case any pod wasn't forgotten in the previous scheduling cycle.
@@ -242,21 +239,20 @@ func (cache *cacheImpl) UpdateSnapshot(logger klog.Logger, nodeSnapshot *Snapsho
 			if (len(existing.PodsWithRequiredAntiAffinity) > 0) != (len(clone.PodsWithRequiredAntiAffinity) > 0) {
 				updateNodesHavePodsWithRequiredAntiAffinity = true
 			}
-			if !updateUsedPVCSet {
-				if len(existing.PVCRefCounts) != len(clone.PVCRefCounts) {
-					updateUsedPVCSet = true
-				} else {
-					for pvcKey := range clone.PVCRefCounts {
-						if _, found := existing.PVCRefCounts[pvcKey]; !found {
-							updateUsedPVCSet = true
-							break
-						}
-					}
-				}
-			}
+			cache.applyPVCRefCountDelta(node.info, nodeSnapshot)
 			// We need to preserve the original pointer of the NodeInfo struct since it
 			// is used in the NodeInfoList, which we may not update.
 			*existing = *clone
+		} else {
+			// Node was deleted: treat its entire remaining PVCRefCounts as a negative delta
+			for pvcKey := range node.info.PVCRefCounts {
+				nodeSnapshot.usedPVCRefCounts[pvcKey]--
+				if nodeSnapshot.usedPVCRefCounts[pvcKey] <= 0 {
+					delete(nodeSnapshot.usedPVCRefCounts, pvcKey)
+				}
+			}
+			// Clear the map so we don't decrement again in future cycles
+			node.info.PVCRefCounts = nil
 		}
 	}
 	// Update the snapshot generation with the latest NodeInfo generation.
@@ -272,7 +268,7 @@ func (cache *cacheImpl) UpdateSnapshot(logger klog.Logger, nodeSnapshot *Snapsho
 		updateAllLists = true
 	}
 
-	if updateAllLists || updateNodesHavePodsWithAffinity || updateNodesHavePodsWithRequiredAntiAffinity || updateUsedPVCSet {
+	if updateAllLists || updateNodesHavePodsWithAffinity || updateNodesHavePodsWithRequiredAntiAffinity {
 		cache.updateNodeInfoSnapshotList(logger, nodeSnapshot, updateAllLists)
 	}
 
@@ -315,11 +311,31 @@ func (cache *cacheImpl) updatePodGroupStateSnapshot(snapshot *Snapshot) {
 	}
 }
 
+// applyPVCRefCountDelta applies the existing deltas from PVCRefCountsDelta map to
+// the snapshot. Lastly, PVCRefCountsDelta will be reset to empty.
+func (cache *cacheImpl) applyPVCRefCountDelta(node *framework.NodeInfo, snapshot *Snapshot) {
+	node.PVCRefCountsDeltaMutex.Lock()
+	defer node.PVCRefCountsDeltaMutex.Unlock()
+	for pvcKey, delta := range node.PVCRefCountsDelta {
+		if delta == 0 {
+			continue
+		}
+		snapshot.usedPVCRefCounts[pvcKey] += delta
+		if snapshot.usedPVCRefCounts[pvcKey] <= 0 {
+			delete(snapshot.usedPVCRefCounts, pvcKey)
+		}
+	}
+	// reset the map content as the deltas are fully applied
+	if len(node.PVCRefCountsDelta) > 0 {
+		node.PVCRefCountsDelta = make(map[string]int)
+	}
+}
+
 func (cache *cacheImpl) updateNodeInfoSnapshotList(logger klog.Logger, snapshot *Snapshot, updateAll bool) {
 	snapshot.havePodsWithAffinityNodeInfoList = make([]fwk.NodeInfo, 0, cache.nodeTree.numNodes)
 	snapshot.havePodsWithRequiredAntiAffinityNodeInfoList = make([]fwk.NodeInfo, 0, cache.nodeTree.numNodes)
-	snapshot.usedPVCSet = sets.New[string]()
 	if updateAll {
+		snapshot.usedPVCRefCounts = make(map[string]int)
 		// Take a snapshot of the nodes order in the tree
 		snapshot.nodeInfoList = make([]fwk.NodeInfo, 0, cache.nodeTree.numNodes)
 		nodesList, err := cache.nodeTree.list()
@@ -335,9 +351,17 @@ func (cache *cacheImpl) updateNodeInfoSnapshotList(logger klog.Logger, snapshot 
 				if len(nodeInfo.PodsWithRequiredAntiAffinity) > 0 {
 					snapshot.havePodsWithRequiredAntiAffinityNodeInfoList = append(snapshot.havePodsWithRequiredAntiAffinityNodeInfoList, nodeInfo)
 				}
-				for key := range nodeInfo.PVCRefCounts {
-					snapshot.usedPVCSet.Insert(key)
-				}
+				func() {
+					nodeInfo.PVCRefCountsDeltaMutex.Lock()
+					defer nodeInfo.PVCRefCountsDeltaMutex.Unlock()
+					for key, value := range nodeInfo.PVCRefCounts {
+						snapshot.usedPVCRefCounts[key] += value
+					}
+					// resetting the delta map because the snapshot's PVC counter is fully reset
+					if len(nodeInfo.PVCRefCountsDelta) > 0 {
+						nodeInfo.PVCRefCountsDelta = make(map[string]int)
+					}
+				}()
 			} else {
 				utilruntime.HandleErrorWithLogger(logger, nil, "Node exists in nodeTree but not in NodeInfoMap, this should not happen", "node", klog.KRef("", nodeName))
 			}
@@ -349,9 +373,6 @@ func (cache *cacheImpl) updateNodeInfoSnapshotList(logger klog.Logger, snapshot 
 			}
 			if len(nodeInfo.GetPodsWithRequiredAntiAffinity()) > 0 {
 				snapshot.havePodsWithRequiredAntiAffinityNodeInfoList = append(snapshot.havePodsWithRequiredAntiAffinityNodeInfoList, nodeInfo)
-			}
-			for key := range nodeInfo.GetPVCRefCounts() {
-				snapshot.usedPVCSet.Insert(key)
 			}
 		}
 	}

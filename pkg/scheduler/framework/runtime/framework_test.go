@@ -4281,7 +4281,9 @@ func TestRunPlacementGeneratePlugins(t *testing.T) {
 			if status.Code() != tt.wantStatusCode {
 				t.Errorf("Unexpected status code, want %v, got %v", tt.wantStatusCode, status.Code())
 			}
-			if diff := cmp.Diff(tt.wantPlacements, result, cmp.AllowUnexported(framework.NodeInfo{})); diff != "" {
+			if diff := cmp.Diff(tt.wantPlacements, result,
+				cmp.AllowUnexported(framework.NodeInfo{}),
+				cmpopts.IgnoreFields(framework.NodeInfo{}, "PVCRefCountsDelta", "PVCRefCountsDeltaMutex")); diff != "" {
 				t.Errorf("Unexpected placements (-want,+got):\n%s", diff)
 			}
 		})

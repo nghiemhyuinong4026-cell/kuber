@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,6 +44,7 @@ import (
 
 var nodeInfoCmpOpts = []cmp.Option{
 	cmp.AllowUnexported(framework.NodeInfo{}),
+	cmpopts.IgnoreFields(framework.NodeInfo{}, "PVCRefCountsDeltaMutex"),
 	// This field needs to be ignored because we can't call AllowUnexported for type framework.podResource (it's not visible in this package).
 	cmpopts.IgnoreFields(framework.PodInfo{}, "cachedResource"),
 }
@@ -2386,7 +2388,7 @@ func TestSchedulerCache_UpdateSnapshot(t *testing.T) {
 			}
 
 			// Compare content of the used PVC set
-			if diff := cmp.Diff(test.expectedUsedPVCSet, snapshot.usedPVCSet); diff != "" {
+			if diff := cmp.Diff(test.expectedUsedPVCSet, getUsedPVCSet(snapshot)); diff != "" {
 				t.Errorf("Unexpected usedPVCSet (-want +got):\n%s", diff)
 			}
 
@@ -2456,12 +2458,114 @@ func compareCacheWithNodeInfoSnapshot(t *testing.T, cache *cacheImpl, snapshot *
 	}
 
 	for key := range expectedUsedPVCSet {
-		if !snapshot.usedPVCSet.Has(key) {
+		if !getUsedPVCSet(snapshot).Has(key) {
 			return fmt.Errorf("expected PVC %s to exist in UsedPVCSet but it is not found", key)
 		}
 	}
 
 	return nil
+}
+
+func TestSchedulerCache_applyPVCRefCountDeltaConcurrently(t *testing.T) {
+	logger, ctx := ktesting.NewTestContext(t)
+	_, cancel := context.WithCancel(ctx)
+	defer cancel()
+	const (
+		workers               = 10
+		podsToCreatePerWorker = 100
+		pvcsPerWorker         = 10
+	)
+	var nodes []*v1.Node
+	for i := range workers {
+		node := &v1.Node{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: fmt.Sprintf("test-node%v", i),
+			},
+			Status: v1.NodeStatus{
+				Allocatable: v1.ResourceList{
+					v1.ResourceCPU:    resource.MustParse("1000m"),
+					v1.ResourceMemory: resource.MustParse("100m"),
+				},
+			},
+		}
+		nodes = append(nodes, node)
+	}
+	cache := newCache(context.Background(), time.Second, nil, true)
+	snapshot := NewEmptySnapshot()
+	if err := cache.UpdateSnapshot(logger, snapshot); err != nil {
+		t.Error(err)
+	}
+	makeNodeID := func(node int) string {
+		return fmt.Sprintf("test-node%v", node)
+	}
+	makePodWithPVC := func(podID int, node int, pvcID int) *v1.Pod {
+		return st.MakePod().Name(fmt.Sprintf("p-pvc-%v", podID)).Namespace("test-ns").UID(fmt.Sprintf("puid-pvc-%v", podID)).
+			PVC(fmt.Sprintf("test-pvc%v", pvcID)).Node(makeNodeID(node)).Obj()
+	}
+	addNode := func(i int) {
+		cache.AddNode(logger, nodes[i])
+	}
+	removeNode := func(i int) {
+		if err := cache.RemoveNode(logger, nodes[i]); err != nil {
+			t.Error(err)
+		}
+	}
+	addPodWithPVC := func(podID int, node int, pvcID int) {
+		pod := makePodWithPVC(podID, node, pvcID)
+		if err := cache.AddPod(logger, pod); err != nil {
+			t.Error(err)
+		}
+	}
+	removePodWithPVC := func(podID int, node int, pvcID int) {
+		pod := makePodWithPVC(podID, node, pvcID)
+		if err := cache.RemovePod(logger, pod); err != nil {
+			t.Error(err)
+		}
+	}
+
+	wg := &sync.WaitGroup{}
+	for w := range workers {
+		wg.Add(1)
+		go func(workerID int) {
+			defer wg.Done()
+			addNode(workerID)
+			// create pods with pvc concurrently
+			for i := range podsToCreatePerWorker {
+				nodeID := workerID
+				podID := workerID*podsToCreatePerWorker + i
+				pvcID := workerID*pvcsPerWorker + podID%pvcsPerWorker
+				// Each worker uses unique pod IDs but can share PVC/node
+				addPodWithPVC(podID, nodeID, pvcID)
+				if err := cache.UpdateSnapshot(logger, snapshot); err != nil {
+					t.Error(err)
+				}
+			}
+			// the PVCRefCountsDelta and PVCRefCountsDelta should be thread-safe after concurrent updates
+			nodeInfo := cache.nodes[makeNodeID(workerID)].info
+			if diff := cmp.Diff(0, len(nodeInfo.PVCRefCountsDelta)); diff != "" {
+				t.Errorf("Unexpected PVCRefCountsDelta (-want, +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(pvcsPerWorker, len(nodeInfo.PVCRefCounts)); diff != "" {
+				t.Errorf("Unexpected PVCRefCountsDelta (-want, +got):\n%s", diff)
+			}
+			// delete pods with pvc concurrently
+			for i := range podsToCreatePerWorker {
+				nodeID := workerID
+				podID := workerID*podsToCreatePerWorker + i
+				pvcID := workerID*pvcsPerWorker + podID%pvcsPerWorker
+				// Each worker uses unique pod IDs but can share PVC/node
+				removePodWithPVC(podID, nodeID, pvcID)
+				if err := cache.UpdateSnapshot(logger, snapshot); err != nil {
+					t.Error(err)
+				}
+			}
+			removeNode(workerID)
+		}(w)
+	}
+	wg.Wait()
+	if diff := cmp.Diff(0, len(snapshot.usedPVCRefCounts)); diff != "" {
+		t.Errorf("Unexpected usedPVCRefCounts (-want, +got):\n%s", diff)
+	}
 }
 
 func TestSchedulerCache_updateNodeInfoSnapshotList(t *testing.T) {

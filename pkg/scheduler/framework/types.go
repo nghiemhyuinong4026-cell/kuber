@@ -22,6 +22,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -205,6 +206,18 @@ type NodeInfo struct {
 	// Keys are in the format "namespace/name".
 	PVCRefCounts map[string]int
 
+	// PVCRefCountsDelta contains the delta of changes to PVCRefCounts since the last snapshot.
+	// Keys are in the format "namespace/name". This data struct serves as an optimization for avoiding
+	// burdensome PVC ref count aggregations during scheduler cycles. PVCRefCountsDelta holds the incoming
+	// deltas from events handlers while within the scheduler cycle, we only apply and reset the delta to
+	// avoid global re-calculation.
+	//
+	// Note that we are purposefully not using RWMutex here because read has lower priority than writes in
+	// RWMutex. For scheduler, there's only one read that's the schedule cycles, while there are multiple
+	// write contenders from event handlers.
+	PVCRefCountsDeltaMutex *sync.Mutex
+	PVCRefCountsDelta      map[string]int
+
 	// Whenever NodeInfo changes, generation is bumped.
 	// This is used to avoid cloning it if the object didn't change.
 	Generation int64
@@ -312,6 +325,8 @@ func (n *NodeInfo) SnapshotConcrete() *NodeInfo {
 		UsedPorts:                     make(fwk.HostPortInfo),
 		ImageStates:                   make(map[string]*fwk.ImageStateSummary),
 		PVCRefCounts:                  make(map[string]int),
+		PVCRefCountsDeltaMutex:        &sync.Mutex{},
+		PVCRefCountsDelta:             make(map[string]int),
 		Generation:                    n.Generation,
 		DeclaredFeatures:              n.DeclaredFeatures.Clone(),
 		NodeAllocatableDRAClaimStates: make(map[types.NamespacedName]*fwk.NodeAllocatableDRAClaimState),
@@ -511,6 +526,8 @@ func (n *NodeInfo) updateUsedPorts(pod *v1.Pod, add bool) {
 
 // updatePVCRefCounts updates the PVCRefCounts of NodeInfo.
 func (n *NodeInfo) updatePVCRefCounts(pod *v1.Pod, add bool) {
+	n.PVCRefCountsDeltaMutex.Lock()
+	defer n.PVCRefCountsDeltaMutex.Unlock()
 	for _, v := range pod.Spec.Volumes {
 		if v.PersistentVolumeClaim == nil {
 			continue
@@ -519,11 +536,16 @@ func (n *NodeInfo) updatePVCRefCounts(pod *v1.Pod, add bool) {
 		key := GetNamespacedName(pod.Namespace, v.PersistentVolumeClaim.ClaimName)
 		if add {
 			n.PVCRefCounts[key] += 1
+			n.PVCRefCountsDelta[key] += 1
 		} else {
 			n.PVCRefCounts[key] -= 1
+			n.PVCRefCountsDelta[key] -= 1
 			if n.PVCRefCounts[key] <= 0 {
 				delete(n.PVCRefCounts, key)
 			}
+		}
+		if n.PVCRefCountsDelta[key] == 0 {
+			delete(n.PVCRefCountsDelta, key)
 		}
 	}
 }
@@ -1126,6 +1148,8 @@ func NewNodeInfo(pods ...*v1.Pod) *NodeInfo {
 		UsedPorts:                     make(fwk.HostPortInfo),
 		ImageStates:                   make(map[string]*fwk.ImageStateSummary),
 		PVCRefCounts:                  make(map[string]int),
+		PVCRefCountsDeltaMutex:        &sync.Mutex{},
+		PVCRefCountsDelta:             make(map[string]int),
 		NodeAllocatableDRAClaimStates: make(map[types.NamespacedName]*fwk.NodeAllocatableDRAClaimState),
 	}
 	for _, pod := range pods {
