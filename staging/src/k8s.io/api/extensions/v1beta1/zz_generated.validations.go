@@ -29,6 +29,7 @@ import (
 	operation "k8s.io/apimachinery/pkg/api/operation"
 	safe "k8s.io/apimachinery/pkg/api/safe"
 	validate "k8s.io/apimachinery/pkg/api/validate"
+	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtime "k8s.io/apimachinery/pkg/runtime"
 	field "k8s.io/apimachinery/pkg/util/validation/field"
 )
@@ -38,6 +39,21 @@ func init() { localSchemeBuilder.Register(RegisterValidations) }
 // RegisterValidations adds validation functions to the given scheme.
 // Public to allow building arbitrary schemes.
 func RegisterValidations(scheme *runtime.Scheme) error {
+	// type Deployment
+	scheme.AddValidationFunc(
+		(*Deployment)(nil),
+		func(ctx context.Context, op operation.Operation, obj, oldObj interface{}) field.ErrorList {
+			switch op.Request.SubresourcePath() {
+			case "/", "/scale", "/status":
+				return Validate_Deployment(
+					ctx, op, nil, /* fldPath */
+					obj.(*Deployment),
+					safe.Cast[*Deployment](oldObj))
+			}
+			return field.ErrorList{
+				field.InternalError(nil, fmt.Errorf("no validation found for %T, subresource: %v", obj, op.Request.SubresourcePath())),
+			}
+		})
 	// type NetworkPolicy
 	scheme.AddValidationFunc(
 		(*NetworkPolicy)(nil),
@@ -48,6 +64,21 @@ func RegisterValidations(scheme *runtime.Scheme) error {
 					ctx, op, nil, /* fldPath */
 					obj.(*NetworkPolicy),
 					safe.Cast[*NetworkPolicy](oldObj))
+			}
+			return field.ErrorList{
+				field.InternalError(nil, fmt.Errorf("no validation found for %T, subresource: %v", obj, op.Request.SubresourcePath())),
+			}
+		})
+	// type ReplicaSet
+	scheme.AddValidationFunc(
+		(*ReplicaSet)(nil),
+		func(ctx context.Context, op operation.Operation, obj, oldObj interface{}) field.ErrorList {
+			switch op.Request.SubresourcePath() {
+			case "/", "/scale", "/status":
+				return Validate_ReplicaSet(
+					ctx, op, nil, /* fldPath */
+					obj.(*ReplicaSet),
+					safe.Cast[*ReplicaSet](oldObj))
 			}
 			return field.ErrorList{
 				field.InternalError(nil, fmt.Errorf("no validation found for %T, subresource: %v", obj, op.Request.SubresourcePath())),
@@ -69,6 +100,92 @@ func RegisterValidations(scheme *runtime.Scheme) error {
 			}
 		})
 	return nil
+}
+
+// Validate_Deployment validates an instance of Deployment according
+// to declarative validation rules in the API schema.
+func Validate_Deployment(
+	ctx context.Context, op operation.Operation, fldPath *field.Path,
+	obj, oldObj *Deployment) (errs field.ErrorList) {
+
+	// field Deployment.TypeMeta has no validation
+	// field Deployment.ObjectMeta has no validation
+
+	{ // field Deployment.Spec
+		fn := func(
+			fldPath *field.Path,
+			obj, oldObj *DeploymentSpec,
+			oldValueCorrelated bool) (errs field.ErrorList) {
+			// don't revalidate unchanged data
+			if oldValueCorrelated && op.Type == operation.Update {
+				if equality.Semantic.DeepEqual(obj, oldObj) {
+					return nil
+				}
+			}
+			// call the type's validation function
+			errs = append(errs, Validate_DeploymentSpec(ctx, op, fldPath, obj, oldObj)...)
+			return
+		}
+		oldVal := safe.Field(oldObj,
+			func(oldObj *Deployment) *DeploymentSpec {
+				return &oldObj.Spec
+			})
+		errs = append(errs, fn(fldPath.Child("spec"), &obj.Spec, oldVal, oldObj != nil)...)
+	}
+
+	// field Deployment.Status has no validation
+	return errs
+}
+
+// Validate_DeploymentSpec validates an instance of DeploymentSpec according
+// to declarative validation rules in the API schema.
+func Validate_DeploymentSpec(
+	ctx context.Context, op operation.Operation, fldPath *field.Path,
+	obj, oldObj *DeploymentSpec) (errs field.ErrorList) {
+
+	// field DeploymentSpec.Replicas has no validation
+
+	{ // field DeploymentSpec.Selector
+		fn := func(
+			fldPath *field.Path,
+			obj, oldObj *v1.LabelSelector,
+			oldValueCorrelated bool) (errs field.ErrorList) {
+			// don't revalidate unchanged data
+			if oldValueCorrelated && op.Type == operation.Update {
+				if equality.Semantic.DeepEqual(obj, oldObj) {
+					return nil
+				}
+			}
+			// call field-attached validations
+			earlyReturn := false
+			if e := validate.RequiredPointer(ctx, op, fldPath, obj, oldObj).MarkAlpha().MarkShortCircuit(); len(e) != 0 {
+				errs = append(errs, e...)
+				earlyReturn = true
+			}
+			if e := validate.Immutable(ctx, op, fldPath, obj, oldObj).MarkAlpha().MarkShortCircuit(); len(e) != 0 {
+				errs = append(errs, e...)
+				earlyReturn = true
+			}
+			if earlyReturn {
+				return // do not proceed
+			}
+			return
+		}
+		oldVal := safe.Field(oldObj,
+			func(oldObj *DeploymentSpec) *v1.LabelSelector {
+				return oldObj.Selector
+			})
+		errs = append(errs, fn(fldPath.Child("selector"), obj.Selector, oldVal, oldObj != nil)...)
+	}
+
+	// field DeploymentSpec.Template has no validation
+	// field DeploymentSpec.Strategy has no validation
+	// field DeploymentSpec.MinReadySeconds has no validation
+	// field DeploymentSpec.RevisionHistoryLimit has no validation
+	// field DeploymentSpec.Paused has no validation
+	// field DeploymentSpec.RollbackTo has no validation
+	// field DeploymentSpec.ProgressDeadlineSeconds has no validation
+	return errs
 }
 
 // Validate_IPBlock validates an instance of IPBlock according
@@ -345,6 +462,87 @@ func Validate_NetworkPolicySpec(
 	}
 
 	// field NetworkPolicySpec.PolicyTypes has no validation
+	return errs
+}
+
+// Validate_ReplicaSet validates an instance of ReplicaSet according
+// to declarative validation rules in the API schema.
+func Validate_ReplicaSet(
+	ctx context.Context, op operation.Operation, fldPath *field.Path,
+	obj, oldObj *ReplicaSet) (errs field.ErrorList) {
+
+	// field ReplicaSet.TypeMeta has no validation
+	// field ReplicaSet.ObjectMeta has no validation
+
+	{ // field ReplicaSet.Spec
+		fn := func(
+			fldPath *field.Path,
+			obj, oldObj *ReplicaSetSpec,
+			oldValueCorrelated bool) (errs field.ErrorList) {
+			// don't revalidate unchanged data
+			if oldValueCorrelated && op.Type == operation.Update {
+				if equality.Semantic.DeepEqual(obj, oldObj) {
+					return nil
+				}
+			}
+			// call the type's validation function
+			errs = append(errs, Validate_ReplicaSetSpec(ctx, op, fldPath, obj, oldObj)...)
+			return
+		}
+		oldVal := safe.Field(oldObj,
+			func(oldObj *ReplicaSet) *ReplicaSetSpec {
+				return &oldObj.Spec
+			})
+		errs = append(errs, fn(fldPath.Child("spec"), &obj.Spec, oldVal, oldObj != nil)...)
+	}
+
+	// field ReplicaSet.Status has no validation
+	return errs
+}
+
+// Validate_ReplicaSetSpec validates an instance of ReplicaSetSpec according
+// to declarative validation rules in the API schema.
+func Validate_ReplicaSetSpec(
+	ctx context.Context, op operation.Operation, fldPath *field.Path,
+	obj, oldObj *ReplicaSetSpec) (errs field.ErrorList) {
+
+	// field ReplicaSetSpec.Replicas has no validation
+	// field ReplicaSetSpec.MinReadySeconds has no validation
+
+	{ // field ReplicaSetSpec.Selector
+		fn := func(
+			fldPath *field.Path,
+			obj, oldObj *v1.LabelSelector,
+			oldValueCorrelated bool) (errs field.ErrorList) {
+			// don't revalidate unchanged data
+			if oldValueCorrelated && op.Type == operation.Update {
+				if equality.Semantic.DeepEqual(obj, oldObj) {
+					return nil
+				}
+			}
+			// call field-attached validations
+			earlyReturn := false
+			if e := validate.RequiredPointer(ctx, op, fldPath, obj, oldObj).MarkAlpha().MarkShortCircuit(); len(e) != 0 {
+				errs = append(errs, e...)
+				earlyReturn = true
+			}
+			if e := validate.Immutable(ctx, op, fldPath, obj, oldObj).MarkAlpha().MarkShortCircuit(); len(e) != 0 {
+				errs = append(errs, e...)
+				earlyReturn = true
+			}
+			if earlyReturn {
+				return // do not proceed
+			}
+			return
+		}
+		oldVal := safe.Field(oldObj,
+			func(oldObj *ReplicaSetSpec) *v1.LabelSelector {
+				return oldObj.Selector
+			})
+		errs = append(errs, fn(fldPath.Child("selector"), obj.Selector, oldVal, oldObj != nil)...)
+	}
+
+	// field ReplicaSetSpec.Template has no validation
 	return errs
 }
 
