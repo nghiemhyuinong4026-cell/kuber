@@ -243,6 +243,10 @@ linters:
       
       # NonPointerStructs - Existing fields that are non-pointer structs but where the current rules are incorrect.
       
+      # StatefulSet.Spec historically remains optional, even though declarative validation
+      # now marks the nested selector field as required.
+      - text: "nonpointerstructs: field StatefulSet\\.Spec is a non-pointer struct with required fields. It must be marked as required."
+        path: "staging/src/k8s.io/api/apps/v1/types.go"
       # The (PodGroupSpec|PodGroupTemplate).SchedulingPolicy field is a union type, but is not marked up as a union, nor does nonpointerstructs understand unions today.
       # Validation makes this require at least one of the fields within to be set.
       - text: "nonpointerstructs: field (PodGroupSpec|PodGroupTemplate).SchedulingPolicy is a non-pointer struct with no required fields."
