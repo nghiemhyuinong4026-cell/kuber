@@ -85,6 +85,11 @@ import (
 // This comment has more info: https://github.com/kubernetes/kubernetes/pull/74525#issuecomment-502653106
 // We need to rework this infrastructure:  https://github.com/kubernetes/kubernetes/issues/79222
 
+const (
+	hpaName      = "test-hpa"
+	hpaNamespace = "test-namespace"
+)
+
 var statusOk = []autoscalingv2.HorizontalPodAutoscalerCondition{
 	{Type: autoscalingv2.AbleToScale, Status: v1.ConditionTrue, Reason: "SucceededRescale"},
 	{Type: autoscalingv2.ScalingActive, Status: v1.ConditionTrue, Reason: "ValidMetricFound"},
@@ -110,6 +115,322 @@ func statusOkWithOverrides(overrides ...autoscalingv2.HorizontalPodAutoscalerCon
 	}
 
 	return resv1
+}
+
+// AddGetScaleReactor adds a 'get' reactor to a FakeScaleClient returning a specific Scale object.
+func AddGetScaleReactor(client *scalefake.FakeScaleClient, resourceType string, cfg *horizontalScenario) {
+	client.AddReactor("get", resourceType, func(action core.Action) (handled bool, ret runtime.Object, err error) {
+		labelSet := map[string]string{"name": podNamePrefix}
+		selector := labels.SelectorFromSet(labelSet).String()
+		obj := &autoscalingv1.Scale{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      cfg.resource.name,
+				Namespace: hpaNamespace,
+			},
+			Spec: autoscalingv1.ScaleSpec{
+				Replicas: cfg.specReplicas,
+			},
+			Status: autoscalingv1.ScaleStatus{
+				Replicas: cfg.statusReplicas,
+				Selector: selector,
+			},
+		}
+		return true, obj, nil
+	})
+}
+
+// AddUpdateScaleReactor adds an 'update' reactor to a FakeScaleClient that simulates
+// a successful update by echoing back the updated Scale object.
+func AddUpdateScaleReactor(client *scalefake.FakeScaleClient, resourceType string) {
+	client.AddReactor("update", resourceType, func(action core.Action) (handled bool, ret runtime.Object, err error) {
+		obj := action.(core.UpdateAction).GetObject().(*autoscalingv1.Scale)
+		return true, obj, nil
+	})
+}
+
+// AddUpdateAutoscalingReactor registers an update reactor for horizontalpodautoscalers.
+func AddUpdateAutoscalingReactor(fakeClient *fake.Clientset) {
+	fakeClient.AddReactor("update", "horizontalpodautoscalers", func(action core.Action) (handled bool, ret runtime.Object, err error) {
+		hpa := action.(core.UpdateAction).GetObject().(*autoscalingv2.HorizontalPodAutoscaler)
+		return true, hpa, nil
+	})
+}
+
+// AddListHPAReactor registers a list reactor that returns a populated HPA list.
+func AddListHPAReactor(fakeClient *fake.Clientset, cfg *horizontalScenario) {
+	fakeClient.AddReactor("list", "horizontalpodautoscalers", func(action core.Action) (handled bool, ret runtime.Object, err error) {
+		var behavior *autoscalingv2.HorizontalPodAutoscalerBehavior
+		if cfg.scaleUpRules != nil || cfg.scaleDownRules != nil {
+			behavior = &autoscalingv2.HorizontalPodAutoscalerBehavior{
+				ScaleUp:   cfg.scaleUpRules,
+				ScaleDown: cfg.scaleDownRules,
+			}
+		}
+
+		hpa := autoscalingv2.HorizontalPodAutoscaler{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      hpaName,
+				Namespace: hpaNamespace,
+			},
+			Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
+				ScaleTargetRef: autoscalingv2.CrossVersionObjectReference{
+					Kind:       cfg.resource.kind,
+					Name:       cfg.resource.name,
+					APIVersion: cfg.resource.apiVersion,
+				},
+				MinReplicas: &cfg.minReplicas,
+				MaxReplicas: cfg.maxReplicas,
+				Behavior:    behavior,
+			},
+			Status: autoscalingv2.HorizontalPodAutoscalerStatus{
+				CurrentReplicas: cfg.specReplicas,
+				DesiredReplicas: cfg.specReplicas,
+				LastScaleTime:   cfg.lastScaleTime,
+				Conditions:      cfg.initialConditions,
+			},
+		}
+
+		// Apply defaults (using whatever package provides this in your codebase)
+		autoscalingapiv2.SetDefaults_HorizontalPodAutoscalerBehavior(&hpa)
+
+		obj := &autoscalingv2.HorizontalPodAutoscalerList{
+			Items: []autoscalingv2.HorizontalPodAutoscaler{hpa},
+		}
+
+		// Inject metrics configurations dynamically based on config
+		if cfg.CPUTarget > 0 {
+			obj.Items[0].Spec.Metrics = []autoscalingv2.MetricSpec{
+				{
+					Type: autoscalingv2.ResourceMetricSourceType,
+					Resource: &autoscalingv2.ResourceMetricSource{
+						Name: v1.ResourceCPU,
+						Target: autoscalingv2.MetricTarget{
+							Type:               autoscalingv2.UtilizationMetricType,
+							AverageUtilization: &cfg.CPUTarget,
+						},
+					},
+				},
+			}
+		}
+		if len(cfg.metricsTarget) > 0 {
+			obj.Items[0].Spec.Metrics = append(obj.Items[0].Spec.Metrics, cfg.metricsTarget...)
+		}
+
+		if len(obj.Items[0].Spec.Metrics) == 0 {
+			obj.Items[0].Spec.Metrics = []autoscalingv2.MetricSpec{
+				{
+					Type: autoscalingv2.ResourceMetricSourceType,
+					Resource: &autoscalingv2.ResourceMetricSource{
+						Name: v1.ResourceCPU,
+					},
+				},
+			}
+		}
+
+		return true, obj, nil
+	})
+}
+
+func AddListPodsReactor(fakeClient *fake.Clientset, cfg *horizontalScenario) {
+	fakeClient.AddReactor("list", "pods", func(action core.Action) (handled bool, ret runtime.Object, err error) {
+		obj := &v1.PodList{}
+
+		specifiedCPURequests := cfg.reportedCPURequests != nil
+
+		numPodsToCreate := int(cfg.statusReplicas)
+		if specifiedCPURequests {
+			numPodsToCreate = len(cfg.reportedCPURequests)
+		}
+
+		for i := 0; i < numPodsToCreate; i++ {
+			podReadiness := v1.ConditionTrue
+			if cfg.reportedPodReadiness != nil {
+				podReadiness = cfg.reportedPodReadiness[i]
+			}
+			var podStartTime metav1.Time
+			if cfg.reportedPodStartTime != nil {
+				podStartTime = cfg.reportedPodStartTime[i]
+			}
+
+			podPhase := v1.PodRunning
+			if cfg.reportedPodPhase != nil {
+				podPhase = cfg.reportedPodPhase[i]
+			}
+
+			podDeletionTimestamp := false
+			if cfg.reportedPodDeletionTimestamp != nil {
+				podDeletionTimestamp = cfg.reportedPodDeletionTimestamp[i]
+			}
+
+			podName := fmt.Sprintf("%s-%d", podNamePrefix, i)
+
+			reportedCPURequest := resource.MustParse("1.0")
+			if specifiedCPURequests {
+				reportedCPURequest = cfg.reportedCPURequests[i]
+			}
+
+			pod := v1.Pod{
+				Status: v1.PodStatus{
+					Phase: podPhase,
+					Conditions: []v1.PodCondition{
+						{
+							Type:               v1.PodReady,
+							Status:             podReadiness,
+							LastTransitionTime: podStartTime,
+						},
+					},
+					StartTime: &podStartTime,
+				},
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      podName,
+					Namespace: hpaNamespace,
+					Labels: map[string]string{
+						"name": podNamePrefix,
+					},
+				},
+
+				Spec: v1.PodSpec{
+					Containers: []v1.Container{
+						{
+							Name: "container1",
+							Resources: v1.ResourceRequirements{
+								Requests: v1.ResourceList{
+									v1.ResourceCPU: *resource.NewMilliQuantity(reportedCPURequest.MilliValue()/2, resource.DecimalSI),
+								},
+							},
+						},
+						{
+							Name: "container2",
+							Resources: v1.ResourceRequirements{
+								Requests: v1.ResourceList{
+									v1.ResourceCPU: *resource.NewMilliQuantity(reportedCPURequest.MilliValue()/2, resource.DecimalSI),
+								},
+							},
+						},
+					},
+				},
+			}
+			if podDeletionTimestamp {
+				pod.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+			}
+			obj.Items = append(obj.Items, pod)
+		}
+		return true, obj, nil
+	})
+}
+
+func AddCreateEventReactor(fakeClient *fake.Clientset) {
+	fakeClient.AddReactor("create", "events", func(action core.Action) (handled bool, ret runtime.Object, err error) {
+		obj := action.(core.CreateAction).GetObject().(*v1.Event)
+		return true, obj, nil
+	})
+}
+
+func AddListPodMetricsReactor(fakeMetricsClient *metricsfake.Clientset, cfg *horizontalScenario) {
+	fakeMetricsClient.AddReactor("list", "pods", func(action core.Action) (handled bool, ret runtime.Object, err error) {
+		metrics := &metricsapi.PodMetricsList{}
+		labelSet := map[string]string{"name": podNamePrefix}
+
+		for i, cpu := range cfg.reportedLevels {
+			podMetric := metricsapi.PodMetrics{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      fmt.Sprintf("%s-%d", podNamePrefix, i),
+					Namespace: hpaNamespace,
+					Labels:    labelSet,
+				},
+				Timestamp: metav1.Time{Time: time.Now()},
+				Window:    metav1.Duration{Duration: time.Minute},
+				Containers: []metricsapi.ContainerMetrics{
+					{
+						Name: "container1",
+						Usage: v1.ResourceList{
+							v1.ResourceCPU: *resource.NewMilliQuantity(
+								int64(cpu/2),
+								resource.DecimalSI),
+							v1.ResourceMemory: *resource.NewQuantity(
+								int64(1024*1024/2),
+								resource.BinarySI),
+						},
+					},
+					{
+						Name: "container2",
+						Usage: v1.ResourceList{
+							v1.ResourceCPU: *resource.NewMilliQuantity(
+								int64(cpu/2),
+								resource.DecimalSI),
+							v1.ResourceMemory: *resource.NewQuantity(
+								int64(1024*1024/2),
+								resource.BinarySI),
+						},
+					},
+				},
+			}
+			metrics.Items = append(metrics.Items, podMetric)
+		}
+
+		return true, metrics, nil
+	})
+}
+
+// newHorizontalSetup handles the wiring up of a HorizontalController using the provided
+// mock clients and informer configurations, returning the setup ready to run.
+func newHorizontalSetup(t *testing.T, s *horizontalScenario, testClient *fake.Clientset, eventClient *fake.Clientset, testMetricsClient *metricsfake.Clientset, testCMClient *cmfake.FakeCustomMetricsClient, testEMClient *emfake.FakeExternalMetricsClient, testScaleClient *scalefake.FakeScaleClient) *horizontalSetup {
+	t.Helper()
+
+	metricsClient := metrics.NewRESTMetricsClient(
+		testMetricsClient.MetricsV1beta1(),
+		testCMClient,
+		testEMClient,
+	)
+
+	informerFactory := informers.NewSharedInformerFactory(testClient, controller.NoResyncPeriodFunc())
+
+	tCtx := ktesting.Init(t)
+
+	hpaController := NewHorizontalController(
+		tCtx,
+		eventClient.CoreV1(),
+		testScaleClient,
+		testClient.AutoscalingV2(),
+		testrestmapper.TestOnlyStaticRESTMapper(legacyscheme.Scheme),
+		metricsClient,
+		informerFactory.Autoscaling().V2().HorizontalPodAutoscalers(),
+		informerFactory.Core().V1().Pods(),
+		100*time.Millisecond,
+		5*time.Minute,
+		defaultTestingTolerance,
+		defaultTestingCPUInitializationPeriod,
+		defaultTestingDelayOfInitialReadinessStatus,
+	)
+	hpaController.hpaListerSynced = alwaysReady
+
+	monitor.Register()
+	monitor.ReconciliationsTotal.Reset()
+	monitor.ReconciliationsDuration.Reset()
+	monitor.MetricComputationTotal.Reset()
+	monitor.MetricComputationDuration.Reset()
+	monitor.NumHorizontalPodAutoscalers.Set(0)
+	monitor.DesiredReplicasCount.Reset()
+	hpaController.monitor = monitor.New()
+
+	if s.recommendations != nil {
+		hpaController.recommendations["test-namespace/test-hpa"] = s.recommendations
+	}
+
+	informerFactory.Start(tCtx.Done())
+	informerFactory.WaitForCacheSync(tCtx.Done())
+
+	return &horizontalSetup{
+		controller:      hpaController,
+		informerFactory: informerFactory,
+		scaleClient:     testScaleClient,
+		testClient:      testClient,
+		eventClient:     eventClient,
+		metricsClient:   testMetricsClient,
+		cmClient:        testCMClient,
+		emClient:        testEMClient,
+		ctx:             tCtx,
+	}
 }
 
 func alwaysReady() bool { return true }
@@ -139,7 +460,6 @@ type horizontalScenario struct {
 	reportedPodStartTime         []metav1.Time
 	reportedPodPhase             []v1.PodPhase
 	reportedPodDeletionTimestamp []bool
-	podLabels                    map[string]string
 
 	resource      *fakeResource
 	lastScaleTime *metav1.Time
@@ -225,395 +545,6 @@ func buildHPA(t *testing.T, s *horizontalScenario) *autoscalingv2.HorizontalPodA
 	return hpa
 }
 
-// newFakeHorizontalClient creates fake clients populated from the scenario.
-func newFakeHorizontalClient(t *testing.T, s *horizontalScenario) (*fake.Clientset, *metricsfake.Clientset, *cmfake.FakeCustomMetricsClient, *emfake.FakeExternalMetricsClient, *scalefake.FakeScaleClient) {
-	t.Helper()
-	logger, _ := ktesting.NewTestContext(t)
-	namespace := "test-namespace"
-	hpaName := "test-hpa"
-	podNamePrefix := "test-pod"
-	labelSet := map[string]string{"name": podNamePrefix}
-	selector := labels.SelectorFromSet(labelSet).String()
-
-	res := s.resource
-	if res == nil {
-		res = &fakeResource{
-			name:       "test-rc",
-			apiVersion: "v1",
-			kind:       "ReplicationController",
-		}
-	}
-
-	fakeClient := &fake.Clientset{}
-	fakeClient.AddReactor("list", "horizontalpodautoscalers", func(action core.Action) (handled bool, ret runtime.Object, err error) {
-		var behavior *autoscalingv2.HorizontalPodAutoscalerBehavior
-		if s.scaleUpRules != nil || s.scaleDownRules != nil {
-			behavior = &autoscalingv2.HorizontalPodAutoscalerBehavior{
-				ScaleUp:   s.scaleUpRules,
-				ScaleDown: s.scaleDownRules,
-			}
-		}
-		hpa := autoscalingv2.HorizontalPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      hpaName,
-				Namespace: namespace,
-			},
-			Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
-				ScaleTargetRef: autoscalingv2.CrossVersionObjectReference{
-					Kind:       res.kind,
-					Name:       res.name,
-					APIVersion: res.apiVersion,
-				},
-				MinReplicas: &s.minReplicas,
-				MaxReplicas: s.maxReplicas,
-				Behavior:    behavior,
-			},
-			Status: autoscalingv2.HorizontalPodAutoscalerStatus{
-				CurrentReplicas: s.specReplicas,
-				DesiredReplicas: s.specReplicas,
-				LastScaleTime:   s.lastScaleTime,
-				Conditions:      s.initialConditions,
-			},
-		}
-		autoscalingapiv2.SetDefaults_HorizontalPodAutoscalerBehavior(&hpa)
-
-		obj := &autoscalingv2.HorizontalPodAutoscalerList{
-			Items: []autoscalingv2.HorizontalPodAutoscaler{hpa},
-		}
-
-		if s.CPUTarget > 0 {
-			obj.Items[0].Spec.Metrics = []autoscalingv2.MetricSpec{
-				{
-					Type: autoscalingv2.ResourceMetricSourceType,
-					Resource: &autoscalingv2.ResourceMetricSource{
-						Name: v1.ResourceCPU,
-						Target: autoscalingv2.MetricTarget{
-							Type:               autoscalingv2.UtilizationMetricType,
-							AverageUtilization: &s.CPUTarget,
-						},
-					},
-				},
-			}
-		}
-		if len(s.metricsTarget) > 0 {
-			obj.Items[0].Spec.Metrics = append(obj.Items[0].Spec.Metrics, s.metricsTarget...)
-		}
-
-		if len(obj.Items[0].Spec.Metrics) == 0 {
-			obj.Items[0].Spec.Metrics = []autoscalingv2.MetricSpec{
-				{
-					Type: autoscalingv2.ResourceMetricSourceType,
-					Resource: &autoscalingv2.ResourceMetricSource{
-						Name: v1.ResourceCPU,
-					},
-				},
-			}
-		}
-
-		return true, obj, nil
-	})
-
-	fakeClient.AddReactor("list", "pods", func(action core.Action) (handled bool, ret runtime.Object, err error) {
-		obj := &v1.PodList{}
-
-		specifiedCPURequests := s.reportedCPURequests != nil
-
-		numPodsToCreate := int(s.statusReplicas)
-		if specifiedCPURequests {
-			numPodsToCreate = len(s.reportedCPURequests)
-		}
-
-		for i := 0; i < numPodsToCreate; i++ {
-			podReadiness := v1.ConditionTrue
-			if s.reportedPodReadiness != nil {
-				podReadiness = s.reportedPodReadiness[i]
-			}
-			var podStartTime metav1.Time
-			if s.reportedPodStartTime != nil {
-				podStartTime = s.reportedPodStartTime[i]
-			}
-
-			podPhase := v1.PodRunning
-			if s.reportedPodPhase != nil {
-				podPhase = s.reportedPodPhase[i]
-			}
-
-			podDeletionTimestamp := false
-			if s.reportedPodDeletionTimestamp != nil {
-				podDeletionTimestamp = s.reportedPodDeletionTimestamp[i]
-			}
-
-			podName := fmt.Sprintf("%s-%d", podNamePrefix, i)
-
-			reportedCPURequest := resource.MustParse("1.0")
-			if specifiedCPURequests {
-				reportedCPURequest = s.reportedCPURequests[i]
-			}
-
-			podLabels := map[string]string{"name": podNamePrefix}
-			if s.podLabels != nil {
-				podLabels = s.podLabels
-			}
-
-			pod := v1.Pod{
-				Status: v1.PodStatus{
-					Phase: podPhase,
-					Conditions: []v1.PodCondition{
-						{
-							Type:               v1.PodReady,
-							Status:             podReadiness,
-							LastTransitionTime: podStartTime,
-						},
-					},
-					StartTime: &podStartTime,
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      podName,
-					Namespace: namespace,
-					Labels:    podLabels,
-				},
-
-				Spec: v1.PodSpec{
-					Containers: []v1.Container{
-						{
-							Name: "container1",
-							Resources: v1.ResourceRequirements{
-								Requests: v1.ResourceList{
-									v1.ResourceCPU: *resource.NewMilliQuantity(reportedCPURequest.MilliValue()/2, resource.DecimalSI),
-								},
-							},
-						},
-						{
-							Name: "container2",
-							Resources: v1.ResourceRequirements{
-								Requests: v1.ResourceList{
-									v1.ResourceCPU: *resource.NewMilliQuantity(reportedCPURequest.MilliValue()/2, resource.DecimalSI),
-								},
-							},
-						},
-					},
-				},
-			}
-			if podDeletionTimestamp {
-				pod.DeletionTimestamp = &metav1.Time{Time: time.Now()}
-			}
-			obj.Items = append(obj.Items, pod)
-		}
-		return true, obj, nil
-	})
-
-	fakeClient.AddReactor("update", "horizontalpodautoscalers", func(action core.Action) (handled bool, ret runtime.Object, err error) {
-		obj := action.(core.UpdateAction).GetObject().(*autoscalingv2.HorizontalPodAutoscaler)
-		return true, obj, nil
-	})
-
-	fakeScaleClient := &scalefake.FakeScaleClient{}
-	fakeScaleClient.AddReactor("get", "replicationcontrollers", func(action core.Action) (handled bool, ret runtime.Object, err error) {
-		obj := &autoscalingv1.Scale{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      res.name,
-				Namespace: namespace,
-			},
-			Spec: autoscalingv1.ScaleSpec{
-				Replicas: s.specReplicas,
-			},
-			Status: autoscalingv1.ScaleStatus{
-				Replicas: s.statusReplicas,
-				Selector: selector,
-			},
-		}
-		return true, obj, nil
-	})
-
-	fakeScaleClient.AddReactor("get", "deployments", func(action core.Action) (handled bool, ret runtime.Object, err error) {
-		obj := &autoscalingv1.Scale{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      res.name,
-				Namespace: namespace,
-			},
-			Spec: autoscalingv1.ScaleSpec{
-				Replicas: s.specReplicas,
-			},
-			Status: autoscalingv1.ScaleStatus{
-				Replicas: s.statusReplicas,
-				Selector: selector,
-			},
-		}
-		return true, obj, nil
-	})
-
-	fakeScaleClient.AddReactor("get", "replicasets", func(action core.Action) (handled bool, ret runtime.Object, err error) {
-		obj := &autoscalingv1.Scale{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      res.name,
-				Namespace: namespace,
-			},
-			Spec: autoscalingv1.ScaleSpec{
-				Replicas: s.specReplicas,
-			},
-			Status: autoscalingv1.ScaleStatus{
-				Replicas: s.statusReplicas,
-				Selector: selector,
-			},
-		}
-		return true, obj, nil
-	})
-
-	fakeScaleClient.AddReactor("update", "replicationcontrollers", func(action core.Action) (handled bool, ret runtime.Object, err error) {
-		obj := action.(core.UpdateAction).GetObject().(*autoscalingv1.Scale)
-		return true, obj, nil
-	})
-
-	fakeScaleClient.AddReactor("update", "deployments", func(action core.Action) (handled bool, ret runtime.Object, err error) {
-		obj := action.(core.UpdateAction).GetObject().(*autoscalingv1.Scale)
-		return true, obj, nil
-	})
-
-	fakeScaleClient.AddReactor("update", "replicasets", func(action core.Action) (handled bool, ret runtime.Object, err error) {
-		obj := action.(core.UpdateAction).GetObject().(*autoscalingv1.Scale)
-		return true, obj, nil
-	})
-
-	fakeWatch := watch.NewFakeWithOptions(watch.FakeOptions{Logger: &logger})
-	fakeClient.AddWatchReactor("*", core.DefaultWatchReactor(fakeWatch, nil))
-
-	fakeMetricsClient := &metricsfake.Clientset{}
-	fakeMetricsClient.AddReactor("list", "pods", func(action core.Action) (handled bool, ret runtime.Object, err error) {
-		metrics := &metricsapi.PodMetricsList{}
-		for i, cpu := range s.reportedLevels {
-			podMetric := metricsapi.PodMetrics{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      fmt.Sprintf("%s-%d", podNamePrefix, i),
-					Namespace: namespace,
-					Labels:    labelSet,
-				},
-				Timestamp: metav1.Time{Time: time.Now()},
-				Window:    metav1.Duration{Duration: time.Minute},
-				Containers: []metricsapi.ContainerMetrics{
-					{
-						Name: "container1",
-						Usage: v1.ResourceList{
-							v1.ResourceCPU: *resource.NewMilliQuantity(
-								int64(cpu/2),
-								resource.DecimalSI),
-							v1.ResourceMemory: *resource.NewQuantity(
-								int64(1024*1024/2),
-								resource.BinarySI),
-						},
-					},
-					{
-						Name: "container2",
-						Usage: v1.ResourceList{
-							v1.ResourceCPU: *resource.NewMilliQuantity(
-								int64(cpu/2),
-								resource.DecimalSI),
-							v1.ResourceMemory: *resource.NewQuantity(
-								int64(1024*1024/2),
-								resource.BinarySI),
-						},
-					},
-				},
-			}
-			metrics.Items = append(metrics.Items, podMetric)
-		}
-
-		return true, metrics, nil
-	})
-
-	fakeCMClient := &cmfake.FakeCustomMetricsClient{}
-	fakeCMClient.AddReactor("get", "*", func(action core.Action) (handled bool, ret runtime.Object, err error) {
-		getForAction, wasGetFor := action.(cmfake.GetForAction)
-		if !wasGetFor {
-			return true, nil, fmt.Errorf("expected a get-for action, got %v instead", action)
-		}
-
-		if getForAction.GetName() == "*" {
-			metrics := &cmapi.MetricValueList{}
-
-			for i, level := range s.reportedLevels {
-				podMetric := cmapi.MetricValue{
-					DescribedObject: v1.ObjectReference{
-						Kind:      "Pod",
-						Name:      fmt.Sprintf("%s-%d", podNamePrefix, i),
-						Namespace: namespace,
-					},
-					Timestamp: metav1.Time{Time: time.Now()},
-					Metric: cmapi.MetricIdentifier{
-						Name: "qps",
-					},
-					Value: *resource.NewMilliQuantity(int64(level), resource.DecimalSI),
-				}
-				metrics.Items = append(metrics.Items, podMetric)
-			}
-
-			return true, metrics, nil
-		}
-
-		name := getForAction.GetName()
-		mapper := testrestmapper.TestOnlyStaticRESTMapper(legacyscheme.Scheme)
-		metrics := &cmapi.MetricValueList{}
-		var matchedTarget *autoscalingv2.MetricSpec
-		for i, target := range s.metricsTarget {
-			if target.Type == autoscalingv2.ObjectMetricSourceType && name == target.Object.DescribedObject.Name {
-				gk := schema.FromAPIVersionAndKind(target.Object.DescribedObject.APIVersion, target.Object.DescribedObject.Kind).GroupKind()
-				mapping, err := mapper.RESTMapping(gk)
-				if err != nil {
-					t.Logf("unable to get mapping for %s: %v", gk.String(), err)
-					continue
-				}
-				groupResource := mapping.Resource.GroupResource()
-
-				if getForAction.GetResource().Resource == groupResource.String() {
-					matchedTarget = &s.metricsTarget[i]
-				}
-			}
-		}
-		if matchedTarget == nil {
-			return true, nil, fmt.Errorf("no matching metric spec for object %q", name)
-		}
-
-		metrics.Items = []cmapi.MetricValue{
-			{
-				DescribedObject: v1.ObjectReference{
-					Kind:       matchedTarget.Object.DescribedObject.Kind,
-					APIVersion: matchedTarget.Object.DescribedObject.APIVersion,
-					Name:       name,
-				},
-				Timestamp: metav1.Time{Time: time.Now()},
-				Metric: cmapi.MetricIdentifier{
-					Name: "qps",
-				},
-				Value: *resource.NewMilliQuantity(int64(s.reportedLevels[0]), resource.DecimalSI),
-			},
-		}
-
-		return true, metrics, nil
-	})
-
-	fakeEMClient := &emfake.FakeExternalMetricsClient{}
-	fakeEMClient.AddReactor("list", "*", func(action core.Action) (handled bool, ret runtime.Object, err error) {
-		_, wasList := action.(core.ListAction)
-		if !wasList {
-			return true, nil, fmt.Errorf("expected a list action, got %v instead", action)
-		}
-
-		metrics := &emapi.ExternalMetricValueList{}
-
-		for _, level := range s.reportedLevels {
-			metric := emapi.ExternalMetricValue{
-				Timestamp:  metav1.Time{Time: time.Now()},
-				MetricName: "qps",
-				Value:      *resource.NewMilliQuantity(int64(level), resource.DecimalSI),
-			}
-			metrics.Items = append(metrics.Items, metric)
-		}
-
-		return true, metrics, nil
-	})
-
-	return fakeClient, fakeMetricsClient, fakeCMClient, fakeEMClient, fakeScaleClient
-}
-
 // horizontalSetup holds an HPA controller and its informer factory.
 type horizontalSetup struct {
 	controller      *HorizontalController
@@ -625,74 +556,6 @@ type horizontalSetup struct {
 	cmClient        *cmfake.FakeCustomMetricsClient
 	emClient        *emfake.FakeExternalMetricsClient
 	ctx             context.Context
-}
-
-// newHorizontalSetup creates fake clients from the scenario, wires up an
-// HorizontalController and returns the setup ready to run.
-func newHorizontalSetup(t *testing.T, s *horizontalScenario) *horizontalSetup {
-	t.Helper()
-
-	testClient, testMetricsClient, testCMClient, testEMClient, testScaleClient := newFakeHorizontalClient(t, s)
-
-	metricsClient := metrics.NewRESTMetricsClient(
-		testMetricsClient.MetricsV1beta1(),
-		testCMClient,
-		testEMClient,
-	)
-
-	informerFactory := informers.NewSharedInformerFactory(testClient, controller.NoResyncPeriodFunc())
-
-	eventClient := &fake.Clientset{}
-	eventClient.AddReactor("create", "events", func(action core.Action) (handled bool, ret runtime.Object, err error) {
-		obj := action.(core.CreateAction).GetObject().(*v1.Event)
-		return true, obj, nil
-	})
-
-	tCtx := ktesting.Init(t)
-	hpaController := NewHorizontalController(
-		tCtx,
-		eventClient.CoreV1(),
-		testScaleClient,
-		testClient.AutoscalingV2(),
-		testrestmapper.TestOnlyStaticRESTMapper(legacyscheme.Scheme),
-		metricsClient,
-		informerFactory.Autoscaling().V2().HorizontalPodAutoscalers(),
-		informerFactory.Core().V1().Pods(),
-		100*time.Millisecond,
-		5*time.Minute,
-		defaultTestingTolerance,
-		defaultTestingCPUInitializationPeriod,
-		defaultTestingDelayOfInitialReadinessStatus,
-	)
-	hpaController.hpaListerSynced = alwaysReady
-
-	monitor.Register()
-	monitor.ReconciliationsTotal.Reset()
-	monitor.ReconciliationsDuration.Reset()
-	monitor.MetricComputationTotal.Reset()
-	monitor.MetricComputationDuration.Reset()
-	monitor.NumHorizontalPodAutoscalers.Set(0)
-	monitor.DesiredReplicasCount.Reset()
-	hpaController.monitor = monitor.New()
-
-	if s.recommendations != nil {
-		hpaController.recommendations["test-namespace/test-hpa"] = s.recommendations
-	}
-
-	informerFactory.Start(tCtx.Done())
-	informerFactory.WaitForCacheSync(tCtx.Done())
-
-	return &horizontalSetup{
-		controller:      hpaController,
-		informerFactory: informerFactory,
-		scaleClient:     testScaleClient,
-		testClient:      testClient,
-		eventClient:     eventClient,
-		metricsClient:   testMetricsClient,
-		cmClient:        testCMClient,
-		emClient:        testEMClient,
-		ctx:             tCtx,
-	}
 }
 
 type testCase struct {
@@ -1761,7 +1624,47 @@ func TestScaleCPU(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			setup := newHorizontalSetup(t, &tt.fixture)
+			logger, _ := ktesting.NewTestContext(t)
+			fakeWatch := watch.NewFakeWithOptions(watch.FakeOptions{Logger: &logger})
+			if tt.fixture.resource == nil {
+				res := &fakeResource{
+					name:       "test-rc",
+					apiVersion: "v1",
+					kind:       "ReplicationController",
+				}
+				tt.fixture.resource = res
+			}
+
+			testClient := &fake.Clientset{}
+			testClient.AddWatchReactor("*", core.DefaultWatchReactor(fakeWatch, nil))
+			AddListHPAReactor(testClient, &tt.fixture)
+			AddListPodsReactor(testClient, &tt.fixture)
+			AddUpdateAutoscalingReactor(testClient)
+
+			fakeScaleClient := &scalefake.FakeScaleClient{}
+
+			switch tt.fixture.resource.kind {
+			case "ReplicationController":
+				AddGetScaleReactor(fakeScaleClient, "replicationcontrollers", &tt.fixture)
+				AddGetScaleReactor(fakeScaleClient, "replicationcontrollers", &tt.fixture)
+				AddUpdateScaleReactor(fakeScaleClient, "replicationcontrollers")
+			case "ReplicaSet":
+				AddGetScaleReactor(fakeScaleClient, "replicasets", &tt.fixture)
+				AddGetScaleReactor(fakeScaleClient, "replicasets", &tt.fixture)
+				AddUpdateScaleReactor(fakeScaleClient, "replicasets")
+			case "Deployment":
+				AddGetScaleReactor(fakeScaleClient, "deployments", &tt.fixture)
+				AddGetScaleReactor(fakeScaleClient, "deployments", &tt.fixture)
+				AddUpdateScaleReactor(fakeScaleClient, "deployments")
+			}
+
+			fakeMetricsClient := &metricsfake.Clientset{}
+			AddListPodMetricsReactor(fakeMetricsClient, &tt.fixture)
+
+			eventClient := &fake.Clientset{}
+			AddCreateEventReactor(eventClient)
+
+			setup := newHorizontalSetup(t, &tt.fixture, testClient, eventClient, fakeMetricsClient, nil, nil, fakeScaleClient)
 
 			hpa := buildHPA(t, &tt.fixture)
 			key := fmt.Sprintf("%s/%s", hpa.Namespace, hpa.Name)
