@@ -32,6 +32,7 @@ import (
 	v1qos "k8s.io/kubernetes/pkg/apis/core/v1/helper/qos"
 	kubefeatures "k8s.io/kubernetes/pkg/features"
 	kubeletconfig "k8s.io/kubernetes/pkg/kubelet/apis/config"
+	"k8s.io/kubernetes/pkg/kubelet/metrics"
 )
 
 const (
@@ -94,8 +95,21 @@ func (m *podContainerManagerImpl) EnsureExists(logger klog.Logger, pod *v1.Pod) 
 			Name:               podContainerName,
 			ResourceParameters: ResourceConfigForPod(pod, enforceCPULimits, m.cpuCFSQuotaPeriod, enforceMemoryQoS, m.memoryReservationPolicy),
 		}
-		if m.podPidsLimit > 0 {
-			containerConfig.ResourceParameters.PidsLimit = &m.podPidsLimit
+		effectivePidLimit := m.podPidsLimit
+		if utilfeature.DefaultFeatureGate.Enabled(kubefeatures.PerPodPIDLimit) {
+			if podPid := getPodPIDLimit(pod); podPid > 0 {
+				if !libcontainercgroups.IsCgroup2UnifiedMode() {
+					logger.Info("Per-pod PID limit ignored: requires cgroupsv2, falling back to node-level podPidsLimit", "pod", klog.KObj(pod))
+				} else {
+					if podPid < effectivePidLimit || effectivePidLimit <= 0 {
+						effectivePidLimit = podPid
+					}
+					metrics.PodPIDLimitApplied.Inc()
+				}
+			}
+		}
+		if effectivePidLimit > 0 {
+			containerConfig.ResourceParameters.PidsLimit = &effectivePidLimit
 		}
 		if enforceMemoryQoS {
 			logger.V(4).Info("MemoryQoS config for pod", "pod", klog.KObj(pod), "unified", containerConfig.ResourceParameters.Unified)
@@ -366,4 +380,16 @@ func (m *podContainerManagerNoop) GetPodCgroupConfig(_ *v1.Pod, _ v1.ResourceNam
 
 func (m *podContainerManagerNoop) SetPodCgroupConfig(_ klog.Logger, _ *v1.Pod, _ *ResourceConfig) error {
 	return nil
+}
+
+// getPodPIDLimit extracts the maximum pid limit from a pod's container specs.
+// It returns 0 if no container specifies a pid limit.
+func getPodPIDLimit(pod *v1.Pod) int64 {
+	if pod.Spec.Resources == nil {
+		return 0
+	}
+	if pid, ok := pod.Spec.Resources.Limits[v1.ResourcePID]; ok {
+		return pid.Value()
+	}
+	return 0
 }

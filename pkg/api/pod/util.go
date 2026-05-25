@@ -735,6 +735,7 @@ func dropDisabledFields(
 	dropDisabledClusterTrustBundleProjection(podSpec, oldPodSpec)
 	dropDisabledPodCertificateProjection(podSpec, oldPodSpec)
 	dropDisabledSchedulingGroup(podSpec, oldPodSpec)
+	dropDisabledPodPIDLimitFields(podSpec, oldPodSpec)
 
 	if !utilfeature.DefaultFeatureGate.Enabled(features.InPlacePodVerticalScaling) && !inPlacePodVerticalScalingInUse(oldPodSpec) {
 		// Drop ResizePolicy fields. Don't drop updates to Resources field as template.spec.resources
@@ -2004,6 +2005,38 @@ func hasRestartContainerForNonSidecarInitContainer(spec *api.PodSpec) bool {
 				}
 			}
 		}
+	}
+	return false
+}
+
+// dropDisabledPodPIDLimitFields strips pid from container resource limits/requests
+// when the PerPodPIDLimit feature gate is disabled, unless an existing object already uses it.
+func dropDisabledPodPIDLimitFields(podSpec, oldPodSpec *api.PodSpec) {
+	if utilfeature.DefaultFeatureGate.Enabled(features.PerPodPIDLimit) {
+		return
+	}
+	if podSpec == nil {
+		return
+	}
+	if podPIDLimitInUse(oldPodSpec) {
+		return
+	}
+	if podSpec.Resources != nil {
+		delete(podSpec.Resources.Limits, api.ResourcePID)
+		delete(podSpec.Resources.Requests, api.ResourcePID)
+	}
+}
+
+// podPIDLimitInUse returns true if the pod spec has a pid resource set at the pod level.
+func podPIDLimitInUse(podSpec *api.PodSpec) bool {
+	if podSpec == nil || podSpec.Resources == nil {
+		return false
+	}
+	if _, ok := podSpec.Resources.Limits[api.ResourcePID]; ok {
+		return true
+	}
+	if _, ok := podSpec.Resources.Requests[api.ResourcePID]; ok {
+		return true
 	}
 	return false
 }

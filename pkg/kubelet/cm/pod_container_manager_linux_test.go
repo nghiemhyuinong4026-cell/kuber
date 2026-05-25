@@ -295,3 +295,106 @@ func TestGetPodContainerName(t *testing.T) {
 		})
 	}
 }
+
+func TestGetPodPIDLimit(t *testing.T) {
+	tests := []struct {
+		name     string
+		pod      *v1.Pod
+		expected int64
+	}{
+		{
+			name: "no pid limit set",
+			pod: &v1.Pod{
+				Spec: v1.PodSpec{
+					Containers: []v1.Container{
+						{Name: "c1"},
+					},
+				},
+			},
+			expected: 0,
+		},
+		{
+			name: "nil pod resources",
+			pod: &v1.Pod{
+				Spec: v1.PodSpec{
+					Resources:  nil,
+					Containers: []v1.Container{{Name: "c1"}},
+				},
+			},
+			expected: 0,
+		},
+		{
+			name: "pod-level pid limit set",
+			pod: &v1.Pod{
+				Spec: v1.PodSpec{
+					Resources: &v1.ResourceRequirements{
+						Limits: v1.ResourceList{
+							v1.ResourcePID: resource.MustParse("2048"),
+						},
+					},
+					Containers: []v1.Container{{Name: "c1"}},
+				},
+			},
+			expected: 2048,
+		},
+		{
+			name: "pod-level resources set but no pid",
+			pod: &v1.Pod{
+				Spec: v1.PodSpec{
+					Resources: &v1.ResourceRequirements{
+						Limits: v1.ResourceList{
+							v1.ResourceCPU: resource.MustParse("2"),
+						},
+					},
+					Containers: []v1.Container{{Name: "c1"}},
+				},
+			},
+			expected: 0,
+		},
+		{
+			name: "multiple containers share single pod-level pid limit",
+			pod: &v1.Pod{
+				Spec: v1.PodSpec{
+					Resources: &v1.ResourceRequirements{
+						Limits: v1.ResourceList{
+							v1.ResourcePID: resource.MustParse("4096"),
+						},
+					},
+					Containers: []v1.Container{
+						{Name: "app"},
+						{Name: "sidecar"},
+						{Name: "logger"},
+					},
+				},
+			},
+			expected: 4096,
+		},
+		{
+			name: "multiple containers with init containers share pod-level pid limit",
+			pod: &v1.Pod{
+				Spec: v1.PodSpec{
+					Resources: &v1.ResourceRequirements{
+						Limits: v1.ResourceList{
+							v1.ResourcePID: resource.MustParse("2048"),
+						},
+					},
+					InitContainers: []v1.Container{
+						{Name: "init1"},
+					},
+					Containers: []v1.Container{
+						{Name: "app"},
+						{Name: "sidecar"},
+					},
+				},
+			},
+			expected: 2048,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := getPodPIDLimit(tt.pod)
+			require.Equal(t, tt.expected, result)
+		})
+	}
+}
