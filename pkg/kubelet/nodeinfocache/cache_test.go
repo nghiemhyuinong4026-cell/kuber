@@ -49,20 +49,18 @@ func TestCacheAddRemovePod(t *testing.T) {
 
 	// Add pod
 	cache.AddPod(pod)
-	if cache.PodCount() != 1 {
-		t.Errorf("expected 1 pod, got %d", cache.PodCount())
-	}
-
-	// Verify resources in snapshot
 	snapshot := cache.Snapshot()
+	if got := len(snapshot.Pods); got != 1 {
+		t.Errorf("expected 1 pod, got %d", got)
+	}
 	if snapshot.Requested.MilliCPU != 100 {
 		t.Errorf("expected 100 milliCPU, got %d", snapshot.Requested.MilliCPU)
 	}
 
 	// Remove pod
 	cache.RemovePod(logger, pod)
-	if cache.PodCount() != 0 {
-		t.Errorf("expected 0 pods, got %d", cache.PodCount())
+	if got := len(cache.Snapshot().Pods); got != 0 {
+		t.Errorf("expected 0 pods, got %d", got)
 	}
 }
 
@@ -106,7 +104,6 @@ func TestCacheConcurrentAccess(t *testing.T) {
 	go func() {
 		for range 100 {
 			_ = cache.Snapshot()
-			_ = cache.PodCount()
 		}
 		done <- true
 	}()
@@ -163,8 +160,8 @@ func TestCacheUpdatePod(t *testing.T) {
 	if snapshot.Requested.MilliCPU != 200 {
 		t.Errorf("expected 200 milliCPU after update, got %d", snapshot.Requested.MilliCPU)
 	}
-	if cache.PodCount() != 1 {
-		t.Errorf("expected 1 pod after update, got %d", cache.PodCount())
+	if got := len(snapshot.Pods); got != 1 {
+		t.Errorf("expected 1 pod after update, got %d", got)
 	}
 }
 
@@ -179,10 +176,10 @@ func TestCacheUpdatePodNotInCache(t *testing.T) {
 	// UpdatePod should be a no-op: RemovePod fails, so AddPod must be skipped.
 	cache.UpdatePod(logger, oldPod, newPod)
 
-	if cache.PodCount() != 0 {
-		t.Errorf("expected 0 pods after updating a pod not in cache, got %d", cache.PodCount())
-	}
 	snapshot := cache.Snapshot()
+	if got := len(snapshot.Pods); got != 0 {
+		t.Errorf("expected 0 pods after updating a pod not in cache, got %d", got)
+	}
 	if snapshot.Requested.MilliCPU != 0 {
 		t.Errorf("expected 0 milliCPU after updating a pod not in cache, got %d", snapshot.Requested.MilliCPU)
 	}

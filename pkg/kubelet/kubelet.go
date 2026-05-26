@@ -2900,7 +2900,9 @@ func (kl *Kubelet) HandlePodAdditions(ctx context.Context, pods []*v1.Pod) {
 			}
 			// Update NodeInfo cache after successful admission.
 			// Use allocated resources (not desired) so resource accounting
-			// reflects what is actually committed on the node.
+			// reflects what is actually committed on the node. The second
+			// return is a "did spec differ from allocation" bool (not an
+			// error); only the resolved pod is needed at the cache sites.
 			allocatedPod, _ := kl.allocationManager.UpdatePodFromAllocation(pod)
 			kl.nodeInfoCache.AddPod(allocatedPod)
 

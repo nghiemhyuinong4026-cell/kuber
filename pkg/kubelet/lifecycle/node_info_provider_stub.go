@@ -23,6 +23,12 @@ import (
 
 // NodeInfoProviderStub is a NodeInfoProvider that returns a configurable NodeInfo.
 // Used for testing when the NodeInfo cache behavior is not being tested.
+//
+// This is exported from non-test code (rather than a _test.go file) so that
+// tests in other packages — currently pkg/kubelet and pkg/kubelet/allocation —
+// can construct a predicateAdmitHandler without depending on the production
+// nodeinfocache.Cache. Go's package-test visibility rules require it to live
+// here for those cross-package consumers to reach it.
 type NodeInfoProviderStub struct {
 	pods []*v1.Pod
 }

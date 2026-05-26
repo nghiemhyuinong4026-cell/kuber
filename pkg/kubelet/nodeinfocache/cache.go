@@ -31,7 +31,20 @@ type Cache struct {
 	nodeInfo *schedulerframework.NodeInfo
 }
 
-// New creates a new empty NodeInfo cache.
+// New creates a new empty NodeInfo cache with a placeholder Node and zero
+// allocatable resources.
+//
+// Two invariants protect pod admission against an unpopulated cache:
+//
+//  1. SetNode is invoked from the kubelet's node-status update path before
+//     the sync loop starts processing pod events, so by the time admission
+//     calls Snapshot() the cache reflects the real node.
+//  2. Even if Snapshot() ran before SetNode, zero allocatable resources
+//     would reject every pod (fail-closed). Over-admission would require
+//     the cache to under-count requested resources for an admitted pod,
+//     which can only happen if a pod-lifecycle handler forgets to call
+//     AddPod. All four (HandlePodAdditions, HandlePodUpdates,
+//     HandlePodReconcile, HandlePodRemoves) keep the cache in sync.
 func New() *Cache {
 	ni := schedulerframework.NewNodeInfo()
 	// Set a placeholder node so that NodeInfo.RemovePod error messages
@@ -80,16 +93,11 @@ func (c *Cache) UpdatePod(logger klog.Logger, oldPod, newPod *v1.Pod) {
 	c.nodeInfo.AddPod(newPod)
 }
 
-// Snapshot returns a deep copy of the cached NodeInfo for safe concurrent use.
+// Snapshot returns a deep copy of the cached NodeInfo for safe concurrent
+// use. See New() for the invariants that protect admission decisions from
+// observing an unpopulated cache.
 func (c *Cache) Snapshot() *schedulerframework.NodeInfo {
 	c.lock.RLock()
 	defer c.lock.RUnlock()
 	return c.nodeInfo.SnapshotConcrete()
-}
-
-// PodCount returns the number of pods in the cache.
-func (c *Cache) PodCount() int {
-	c.lock.RLock()
-	defer c.lock.RUnlock()
-	return len(c.nodeInfo.Pods)
 }
