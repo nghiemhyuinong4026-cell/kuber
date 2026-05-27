@@ -491,8 +491,8 @@ func buildHPA(t *testing.T, s *horizontalScenario) *autoscalingv2.HorizontalPodA
 
 	hpa := &autoscalingv2.HorizontalPodAutoscaler{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-hpa",
-			Namespace: "test-namespace",
+			Name:      hpaName,
+			Namespace: hpaNamespace,
 		},
 		Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 			ScaleTargetRef: autoscalingv2.CrossVersionObjectReference{
