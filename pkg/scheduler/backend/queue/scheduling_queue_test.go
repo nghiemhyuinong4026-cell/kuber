@@ -3583,6 +3583,66 @@ func TestFlushUnschedulableEntitiesLeftoverSetsFlag(t *testing.T) {
 	}
 }
 
+// TestGatedPodFlushFrequency verifies that a gated pod is only flushed once every
+// podMaxInUnschedulablePodsDuration, and not on every periodic flush execution.
+func TestGatedPodFlushFrequency(t *testing.T) {
+	c := testingclock.NewFakeClock(time.Now())
+	m := makeEmptyQueueingHintMapPerProfile()
+	preEnqueuePluginName := "preEnqueuePlugin"
+	preEnqM := map[string]map[string]fwk.PreEnqueuePlugin{
+		"": {
+			preEnqueuePluginName: &preEnqueuePlugin{}, // Empty allowlist, gates all pods
+		},
+	}
+	logger, ctx := ktesting.NewTestContext(t)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// Use a user-defined 5-minute duration for clarity
+	flushDuration := 5 * time.Minute
+	q := NewTestQueue(ctx, newDefaultQueueSort(), WithClock(c), WithQueueingHintMapPerProfile(m), WithPreEnqueuePluginMap(preEnqM),
+		WithPodMaxInUnschedulablePodsDuration(flushDuration))
+
+	gatedPod := st.MakePod().Name("pod1").Namespace("ns1").UID("1").Obj()
+	pInfo := &framework.QueuedPodInfo{PodInfo: mustNewPodInfo(gatedPod), QueueingParams: framework.QueueingParams{UnschedulablePlugins: sets.New("foo")}}
+
+	// Add gated pod directly to unschedulableEntities
+	q.unschedulableEntities.addOrUpdate(pInfo, false, "test-setup")
+
+	// Step clock past the flush duration and trigger flush
+	c.Step(flushDuration + time.Second)
+
+	q.flushUnschedulableEntitiesLeftover(logger)
+
+	actualPod, _ := q.GetPod(pInfo.Pod.Name, pInfo.Pod.Namespace, nil)
+	// Verify that flush happened
+	firstFlushTime := actualPod.GetFlushTimestamp()
+	if firstFlushTime.IsZero() {
+		t.Errorf("Expected FlushTimestamp to be set after the first leftover flush")
+	}
+
+	// Step clock by less than the flush duration and trigger flush
+	stepDuration := q.podMaxInUnschedulablePodsDuration - time.Minute
+	c.Step(stepDuration)
+	q.flushUnschedulableEntitiesLeftover(logger)
+
+	actualPod, _ = q.GetPod(pInfo.Pod.Name, pInfo.Pod.Namespace, nil)
+	// Verify that flush didn't happen
+	if actualPod.GetFlushTimestamp() != firstFlushTime {
+		t.Errorf("Expected FlushTimestamp to remain %v, but was updated to %v (pod was flushed prematurely)", firstFlushTime, actualPod.GetFlushTimestamp())
+	}
+
+	// Step clock past the duration since the last flush
+	c.Step(q.podMaxInUnschedulablePodsDuration - stepDuration + time.Second)
+	q.flushUnschedulableEntitiesLeftover(logger)
+
+	actualPod, _ = q.GetPod(pInfo.Pod.Name, pInfo.Pod.Namespace, nil)
+	// Verify that flush happened
+	if !actualPod.GetFlushTimestamp().After(firstFlushTime) {
+		t.Errorf("Expected FlushTimestamp to be updated to a newer time after 5 minutes elapsed, but remained %v", actualPod.GetFlushTimestamp())
+	}
+}
+
 // TestAddAttemptedPodGroupIfNeeded verifies that AddAttemptedPodGroupIfNeeded
 // correctly handles pod groups with or without failed plugins.
 func TestAddAttemptedPodGroupIfNeeded(t *testing.T) {
@@ -3821,6 +3881,8 @@ func TestPriorityQueue_initPodMaxInUnschedulablePodsDuration(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			pInfo1.FlushTimestamp = time.Time{}
+			pInfo2.FlushTimestamp = time.Time{}
 			tCtx := ktesting.Init(t)
 			logger := klog.FromContext(tCtx)
 			var queue *PriorityQueue
