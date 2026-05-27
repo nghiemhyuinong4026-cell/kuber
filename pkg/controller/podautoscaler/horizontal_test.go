@@ -1693,7 +1693,7 @@ func TestScaleCPU(t *testing.T) {
 			require.NoError(t, err)
 			assert.GreaterOrEqual(t, mcv, float64(1), "metric computation should be recorded for Resource type")
 
-			v, err = metricstestutil.GetGaugeMetricValue(monitor.DesiredReplicasCount.WithLabelValues("test-namespace", "test-hpa"))
+			v, err = metricstestutil.GetGaugeMetricValue(monitor.DesiredReplicasCount.WithLabelValues(hpaNamespace, hpaName))
 			require.NoError(t, err)
 			assert.InEpsilon(t, float64(tt.expectedDesiredReplicas), v, 0.01,
 				"the desired replicas should be recorded in monitor expectedly")
