@@ -885,3 +885,20 @@ func divideFloat(i, j any) float64 {
 func mod(a, b any) int {
 	return int(toFloat64(a)) % int(toFloat64(b))
 }
+
+// stopChurnOp defines an op that cancels any running background churn operation.
+type stopChurnOp struct {
+	Opcode operationCode
+}
+
+func (sco *stopChurnOp) isValid(_ bool) error {
+	return nil
+}
+
+func (*stopChurnOp) collectsMetrics() bool {
+	return false
+}
+
+func (sco stopChurnOp) patchParams(_ *Workload) (realOp, error) {
+	return &sco, nil
+}

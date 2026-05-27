@@ -72,6 +72,7 @@ type WorkloadExecutor struct {
 	nextNodeIndex                int
 	opts                         *schedulerPerfOptions
 	cpuProfileFile               *os.File
+	churnCancel                  context.CancelFunc
 }
 
 func (e *WorkloadExecutor) wait() {
@@ -91,6 +92,8 @@ func (e *WorkloadExecutor) runOp(tCtx ktesting.TContext, op realOp, opIndex int)
 		return e.runDeletePodsOp(tCtx, opIndex, concreteOp)
 	case *churnOp:
 		return e.runChurnOp(tCtx, opIndex, concreteOp)
+	case *stopChurnOp:
+		return e.runStopChurnOp(tCtx)
 	case *barrierOp:
 		return e.runBarrierOp(tCtx, opIndex, concreteOp)
 	case *sleepOp:
@@ -355,6 +358,10 @@ func (e *WorkloadExecutor) runChurnOp(tCtx ktesting.TContext, opIndex int, op *c
 		return fmt.Errorf("unable to create namespace %v: %w", namespace, err)
 	}
 
+	// Create a cancellable child context for background churn loop
+	churnCtx, cancel := context.WithCancel(tCtx)
+	e.churnCancel = cancel
+
 	var churnFns []func(name string) string
 
 	for i, path := range op.TemplatePaths {
@@ -378,13 +385,13 @@ func (e *WorkloadExecutor) runChurnOp(tCtx ktesting.TContext, opIndex int, op *c
 
 		churnFns = append(churnFns, func(name string) string {
 			if name != "" {
-				if err := dynRes.Delete(tCtx, name, metav1.DeleteOptions{}); err != nil && !errors.Is(err, context.Canceled) {
+				if err := dynRes.Delete(churnCtx, name, metav1.DeleteOptions{}); err != nil && !errors.Is(err, context.Canceled) {
 					tCtx.Errorf("op %d: unable to delete %v: %v", opIndex, name, err)
 				}
 				return ""
 			}
 
-			live, err := dynRes.Create(tCtx, unstructuredObj, metav1.CreateOptions{})
+			live, err := dynRes.Create(churnCtx, unstructuredObj, metav1.CreateOptions{})
 			if err != nil {
 				return ""
 			}
@@ -415,7 +422,7 @@ func (e *WorkloadExecutor) runChurnOp(tCtx ktesting.TContext, opIndex int, op *c
 						churnFns[i]("")
 					}
 					count++
-				case <-tCtx.Done():
+				case <-churnCtx.Done():
 					return
 				}
 			}
@@ -439,11 +446,20 @@ func (e *WorkloadExecutor) runChurnOp(tCtx ktesting.TContext, opIndex int, op *c
 						retVals[i][count%op.Number] = churnFns[i](retVals[i][count%op.Number])
 					}
 					count++
-				case <-tCtx.Done():
+				case <-churnCtx.Done():
 					return
 				}
 			}
 		}()
+	}
+	return nil
+}
+
+func (e *WorkloadExecutor) runStopChurnOp(tCtx ktesting.TContext) error {
+	if e.churnCancel != nil {
+		tCtx.Log("Stopping background churn generator")
+		e.churnCancel()
+		e.churnCancel = nil
 	}
 	return nil
 }
