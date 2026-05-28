@@ -770,6 +770,43 @@ func BenchmarkSerializeObject(b *testing.B) {
 	}
 }
 
+func benchmarkProtobufEncodeWithAllocator(b *testing.B, encoder runtime.EncoderWithAllocator, object runtime.Object, pooled bool) {
+	simpleAllocator := &runtime.SimpleAllocator{}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		var err error
+		if pooled {
+			allocator := runtime.AllocatorPool.Get().(*runtime.Allocator)
+			err = encoder.EncodeWithAllocator(object, io.Discard, allocator)
+			runtime.AllocatorPool.Put(allocator)
+		} else {
+			err = encoder.EncodeWithAllocator(object, io.Discard, simpleAllocator)
+		}
+		if err != nil {
+			b.Fatalf("unexpected encode error: %v", err)
+		}
+	}
+}
+
+func BenchmarkProtobufEncodeAllocatorReuse(b *testing.B) {
+	for _, count := range []int{500, 5_000} {
+		b.Run(fmt.Sprintf("Count=%d", count), func(b *testing.B) {
+			podList := benchmarkItems(b, "testdata/exemplar_pod.yaml", count)
+			protoSerializer := protobuf.NewSerializerWithOptions(nil, nil, protobuf.SerializerOptions{
+				StreamingCollectionsEncoding: true,
+			})
+			b.Run("SimpleAllocator", func(b *testing.B) {
+				benchmarkProtobufEncodeWithAllocator(b, protoSerializer, podList, false)
+			})
+			b.Run("AllocatorPool", func(b *testing.B) {
+				benchmarkProtobufEncodeWithAllocator(b, protoSerializer, podList, true)
+			})
+		})
+	}
+}
+
 type fakeResponseRecorder struct {
 	*httptest.ResponseRecorder
 	fe                 *fakeEncoder
