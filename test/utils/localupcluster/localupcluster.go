@@ -571,7 +571,9 @@ func dumpProcesses(tCtx ktesting.TContext) {
 
 // ToggleFeatureGates restarts the feature gated components with the specified feature gates.
 // The returned ModifyOptions can be passed to Modify to restore the original state.
-func (c *Cluster) ToggleFeatureGates(tCtx ktesting.TContext, state string, featureGates string) ModifyOptions {
+// lockedGates lists gates that are locked in the current release and must not be passed to
+// kubelet, which lacks --emulated-version support and would reject toggling a locked gate.
+func (c *Cluster) ToggleFeatureGates(tCtx ktesting.TContext, state string, featureGates string, lockedGates ...string) ModifyOptions {
 	tCtx.Helper()
 
 	opts := ModifyOptions{
@@ -580,7 +582,17 @@ func (c *Cluster) ToggleFeatureGates(tCtx ktesting.TContext, state string, featu
 	}
 
 	for _, component := range featureGatedComponents {
-		opts.FeatureGatesByComponent[component] = featureGates
+		gates := featureGates
+		if component == Kubelet && len(lockedGates) > 0 {
+			// Kubelet does not support --emulated-version, so it cannot toggle gates that
+			// are locked in the binary. Remove locked gates from its command line.
+			filtered := slices.DeleteFunc(strings.Split(featureGates, ","), func(gate string) bool {
+				gateName := strings.TrimSpace(strings.SplitN(gate, "=", 2)[0])
+				return slices.Contains(lockedGates, gateName)
+			})
+			gates = strings.Join(filtered, ",")
+		}
+		opts.FeatureGatesByComponent[component] = gates
 	}
 
 	return c.Modify(tCtx, state, opts)

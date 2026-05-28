@@ -67,6 +67,10 @@ func testFeatureGateCycle(tCtx ktesting.TContext) {
 		// Set this to the last version where the gates were still toggleable so the test
 		// keeps working once those gates become locked in a future release.
 		emulatedVersion string
+		// lockedGates lists gates that are locked in the current release and therefore cannot
+		// be toggled on kubelet (which lacks --emulated-version support). These are excluded
+		// from kubelet's --feature-gates when toggling. Subset of gates.
+		lockedGates []string
 	}{
 		"extended-resource": {
 			test:                extendedResourceGateCycle,
@@ -75,6 +79,7 @@ func testFeatureGateCycle(tCtx ktesting.TContext) {
 			// Emulate 1.36 so that gates which are locked in the current binary
 			// remain toggleable. DRAExtendedResource is toggleable in 1.36.
 			emulatedVersion: "1.36",
+			lockedGates:     []string{"DRAExtendedResource"},
 		},
 	}
 
@@ -119,7 +124,7 @@ func testFeatureGateCycle(tCtx ktesting.TContext) {
 
 			// ---- Phase 1: gate(s) OFF ----
 			phase = "phase-1-gate-off"
-			cluster.ToggleFeatureGates(tCtx, phase, turnFgOff(def.gates))
+			cluster.ToggleFeatureGates(tCtx, phase, turnFgOff(def.gates), def.lockedGates...)
 			waitForSlices(tCtx, name, builder, def.driverResourcesFunc(nodes))
 
 			var gateOnAgainFn gateOnAgainFunc
@@ -129,7 +134,7 @@ func testFeatureGateCycle(tCtx ktesting.TContext) {
 
 			// ---- Phase 2: gate(s) ON again ----
 			phase = "phase-2-gate-on-again"
-			cluster.ToggleFeatureGates(tCtx, phase, turnFgOn(def.gates))
+			cluster.ToggleFeatureGates(tCtx, phase, turnFgOn(def.gates), def.lockedGates...)
 			waitForSlices(tCtx, name, builder, def.driverResourcesFunc(nodes))
 
 			tCtx.Run(phase, func(tCtx ktesting.TContext) {
