@@ -231,6 +231,11 @@ func TestTooLargeResourceVersionErrorForWatchList(t *testing.T) {
 }
 
 func TestWatchChanSync(t *testing.T) {
+	// This test asserts on client.KV.Get() call counts to validate the
+	// paginated sync path; with RangeStream enabled, recursive sync uses
+	// GetStream instead, so pin the gate off here.
+	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.RangeStream, false)
+
 	testCases := []struct {
 		name             string
 		watchKey         string

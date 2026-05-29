@@ -109,6 +109,9 @@ STORAGE_BACKEND=${STORAGE_BACKEND:-"etcd3"}
 STORAGE_MEDIA_TYPE=${STORAGE_MEDIA_TYPE:-"application/vnd.kubernetes.protobuf"}
 # preserve etcd data. you also need to set ETCD_DIR.
 PRESERVE_ETCD="${PRESERVE_ETCD:-false}"
+# use an already-running external etcd instead of starting one.
+# set ETCD_HOST and ETCD_PORT to point at it (defaults: 127.0.0.1:2379).
+EXTERNAL_ETCD="${EXTERNAL_ETCD:-false}"
 ENABLE_TRACING=${ENABLE_TRACING:-false}
 
 # enable Kubernetes-CSI snapshotter
@@ -1466,7 +1469,7 @@ if [[ "${KUBETEST_IN_DOCKER:-}" == "true" ]]; then
 fi
 
 # validate that etcd is: not running, in path, and has minimum required version.
-if [[ "${START_MODE}" != "kubeletonly" ]]; then
+if [[ "${START_MODE}" != "kubeletonly" ]] && [[ "${EXTERNAL_ETCD}" != "true" ]]; then
   kube::etcd::validate
 fi
 
@@ -1502,7 +1505,11 @@ KUBECTL=$(kube::util::find-binary "kubectl")
 
 echo "Starting services now!"
 if [[ "${START_MODE}" != "kubeletonly" ]]; then
-  start_etcd
+  if [[ "${EXTERNAL_ETCD}" == "true" ]]; then
+    echo "Using external etcd at http://${ETCD_HOST}:${ETCD_PORT}"
+  else
+    start_etcd
+  fi
   set_service_accounts
   start_apiserver
   start_controller_manager
