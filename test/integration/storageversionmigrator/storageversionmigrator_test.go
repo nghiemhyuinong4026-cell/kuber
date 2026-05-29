@@ -19,6 +19,7 @@ package storageversionmigrator
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"strconv"
 	"sync"
 	"testing"
@@ -63,6 +64,7 @@ func TestStorageVersionMigration(t *testing.T) {
 	ctx := ktesting.Init(t)
 
 	svmTest := svmSetup(ctx, t)
+	t.Cleanup(func() { svmTest.assertNoInvalidSVMControllerResponses(t) })
 
 	// ToDo: try to test with 1000 secrets
 	secret, err := svmTest.createSecret(ctx, t, secretName, defaultNamespace)
@@ -170,6 +172,10 @@ func TestStorageVersionMigrationWithCRD(t *testing.T) {
 	crVersions := make(map[string]versions)
 
 	svmTest := svmSetup(ctx, t)
+	t.Cleanup(func() {
+		// chaos goroutines delete objects mid-migration, producing expected 404s on patch
+		svmTest.assertNoInvalidSVMControllerResponses(t, http.StatusNotFound)
+	})
 	certCtx := svmTest.setupServerCert(t)
 
 	// simulate monkeys creating and deleting CRs
@@ -310,6 +316,10 @@ func TestStorageVersionMigrationDuringChaos(t *testing.T) {
 	ctx := ktesting.Init(t)
 
 	svmTest := svmSetup(ctx, t)
+	t.Cleanup(func() {
+		// chaos goroutines delete objects mid-migration, producing expected 404s on patch
+		svmTest.assertNoInvalidSVMControllerResponses(t, http.StatusNotFound)
+	})
 
 	svmTest.createChaos(ctx, t)
 
