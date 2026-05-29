@@ -2946,6 +2946,8 @@ func (kl *Kubelet) HandlePodUpdates(ctx context.Context, pods []*v1.Pod) {
 		// resource accounting reflects what is actually committed.
 		// oldPod is nil for mirror pods (stored separately in podManager),
 		// so the cache update is naturally skipped for mirror pod events.
+		// The second return is a "differs from spec" bool, not an error;
+		// only the resolved pod is needed here.
 		if oldPod != nil {
 			allocatedPod, _ := kl.allocationManager.UpdatePodFromAllocation(pod)
 			kl.nodeInfoCache.UpdatePod(logger, oldPod, allocatedPod)
@@ -3145,6 +3147,8 @@ func (kl *Kubelet) HandlePodReconcile(ctx context.Context, pods []*v1.Pod) {
 		// Keep NodeInfo cache in sync — reconcile events carry the latest pod
 		// spec from the API server which may include resource changes.
 		// Use allocated resources so accounting reflects actual commitments.
+		// The second return is a "differs from spec" bool, not an error;
+		// only the resolved pod is needed here.
 		if oldPod != nil {
 			allocatedPod, _ := kl.allocationManager.UpdatePodFromAllocation(pod)
 			kl.nodeInfoCache.UpdatePod(logger, oldPod, allocatedPod)
@@ -3176,6 +3180,8 @@ func (kl *Kubelet) HandlePodReconcile(ctx context.Context, pods []*v1.Pod) {
 				}
 
 				// Ignore desired resources when aggregating the resources.
+				// The second return is a "differs from spec" bool, not an
+				// error; only the resolved pod is needed here.
 				allocatedOldPod, _ := kl.allocationManager.UpdatePodFromAllocation(oldPod)
 				allocatedPod, _ := kl.allocationManager.UpdatePodFromAllocation(pod)
 
