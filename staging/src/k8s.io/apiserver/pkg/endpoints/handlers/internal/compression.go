@@ -22,17 +22,22 @@ import (
 
 	"k8s.io/apiserver/pkg/features"
 	utilfeature "k8s.io/apiserver/pkg/util/feature"
+	"k8s.io/component-base/featuregate"
 )
 
-// NegotiateContentEncoding returns a supported client-requested content encoding for the
+// ResponseContentEncodingSupported returns a supported client-requested content encoding for the
 // provided request. It will return the empty string if no supported content encoding was
-// found or if response compression is disabled.
-func NegotiateContentEncoding(req *http.Request) string {
+// found or if the APIResponseCompression feature gate is disabled.
+func ResponseContentEncodingSupported(req *http.Request) string {
+	return contentEncodingSupported(req, features.APIResponseCompression)
+}
+
+func contentEncodingSupported(req *http.Request, feature featuregate.Feature) string {
 	encoding := req.Header.Get("Accept-Encoding")
 	if len(encoding) == 0 {
 		return ""
 	}
-	if !utilfeature.DefaultFeatureGate.Enabled(features.APIResponseCompression) {
+	if !utilfeature.DefaultFeatureGate.Enabled(feature) {
 		return ""
 	}
 	for len(encoding) > 0 {

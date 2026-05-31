@@ -22,10 +22,79 @@ import (
 
 	"k8s.io/apiserver/pkg/features"
 	utilfeature "k8s.io/apiserver/pkg/util/feature"
+	"k8s.io/component-base/featuregate"
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
 )
 
-func TestNegotiateContentEncoding(t *testing.T) {
+func TestContentEncodingSupported(t *testing.T) {
+	scenarios := []struct {
+		name             string
+		acceptEncoding   string
+		featureGate      featuregate.Feature
+		enableFeatureGate bool
+		expectedEncoding string
+	}{
+		{
+			name:              "no Accept-Encoding header",
+			acceptEncoding:    "",
+			featureGate:       features.APIResponseCompression,
+			enableFeatureGate: true,
+			expectedEncoding:  "",
+		},
+		{
+			name:              "gzip accepted, compression enabled",
+			acceptEncoding:    "gzip",
+			featureGate:       features.APIResponseCompression,
+			enableFeatureGate: true,
+			expectedEncoding:  "gzip",
+		},
+		{
+			name:             "gzip accepted, compression disabled",
+			acceptEncoding:   "gzip",
+			featureGate:      features.APIResponseCompression,
+			expectedEncoding: "",
+		},
+		{
+			name:              "multiple encodings with gzip",
+			acceptEncoding:    "deflate, gzip",
+			featureGate:       features.APIResponseCompression,
+			enableFeatureGate: true,
+			expectedEncoding:  "gzip",
+		},
+		{
+			name:              "unsupported encoding only",
+			acceptEncoding:    "deflate",
+			featureGate:       features.APIResponseCompression,
+			enableFeatureGate: true,
+			expectedEncoding:  "",
+		},
+		{
+			name:              "gzip with whitespace",
+			acceptEncoding:    " gzip ",
+			featureGate:       features.APIResponseCompression,
+			enableFeatureGate: true,
+			expectedEncoding:  "gzip",
+		},
+	}
+
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, scenario.featureGate, scenario.enableFeatureGate)
+
+			req, _ := http.NewRequest("GET", "/", nil)
+			if scenario.acceptEncoding != "" {
+				req.Header.Set("Accept-Encoding", scenario.acceptEncoding)
+			}
+
+			got := contentEncodingSupported(req, scenario.featureGate)
+			if got != scenario.expectedEncoding {
+				t.Errorf("contentEncodingSupported returned: %q, want: %q", got, scenario.expectedEncoding)
+			}
+		})
+	}
+}
+
+func TestResponseContentEncodingSupported(t *testing.T) {
 	scenarios := []struct {
 		name                          string
 		acceptEncoding                string
@@ -33,40 +102,16 @@ func TestNegotiateContentEncoding(t *testing.T) {
 		expectedEncoding              string
 	}{
 		{
-			name:                          "no Accept-Encoding header",
-			acceptEncoding:                "",
-			apiResponseCompressionEnabled: true,
-			expectedEncoding:              "",
-		},
-		{
-			name:                          "gzip accepted, compression enabled",
+			name:                          "gzip accepted, APIResponseCompression enabled",
 			acceptEncoding:                "gzip",
 			apiResponseCompressionEnabled: true,
 			expectedEncoding:              "gzip",
 		},
 		{
-			name:                          "gzip accepted, compression disabled",
+			name:                          "gzip accepted, APIResponseCompression disabled",
 			acceptEncoding:                "gzip",
 			apiResponseCompressionEnabled: false,
 			expectedEncoding:              "",
-		},
-		{
-			name:                          "multiple encodings with gzip",
-			acceptEncoding:                "deflate, gzip",
-			apiResponseCompressionEnabled: true,
-			expectedEncoding:              "gzip",
-		},
-		{
-			name:                          "unsupported encoding only",
-			acceptEncoding:                "deflate",
-			apiResponseCompressionEnabled: true,
-			expectedEncoding:              "",
-		},
-		{
-			name:                          "gzip with whitespace",
-			acceptEncoding:                " gzip ",
-			apiResponseCompressionEnabled: true,
-			expectedEncoding:              "gzip",
 		},
 	}
 
@@ -75,13 +120,11 @@ func TestNegotiateContentEncoding(t *testing.T) {
 			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.APIResponseCompression, scenario.apiResponseCompressionEnabled)
 
 			req, _ := http.NewRequest("GET", "/", nil)
-			if scenario.acceptEncoding != "" {
-				req.Header.Set("Accept-Encoding", scenario.acceptEncoding)
-			}
+			req.Header.Set("Accept-Encoding", scenario.acceptEncoding)
 
-			got := NegotiateContentEncoding(req)
+			got := ResponseContentEncodingSupported(req)
 			if got != scenario.expectedEncoding {
-				t.Errorf("NegotiateContentEncoding returned: %q, want: %q", got, scenario.expectedEncoding)
+				t.Errorf("ResponseContentEncodingSupported returned: %q, want: %q", got, scenario.expectedEncoding)
 			}
 		})
 	}

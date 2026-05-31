@@ -104,7 +104,7 @@ func SerializeObject(mediaType string, encoder runtime.Encoder, hw http.Response
 	w := &deferredResponseWriter{
 		mediaType:       mediaType,
 		statusCode:      statusCode,
-		contentEncoding: internal.NegotiateContentEncoding(req),
+		contentEncoding: internal.ResponseContentEncodingSupported(req),
 		hw:              hw,
 		ctx:             ctx,
 	}
