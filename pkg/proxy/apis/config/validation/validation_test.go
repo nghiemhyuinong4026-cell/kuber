@@ -27,8 +27,11 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	utilfeature "k8s.io/apiserver/pkg/util/feature"
 	componentbaseconfig "k8s.io/component-base/config"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	logsapi "k8s.io/component-base/logs/api/v1"
+	"k8s.io/kubernetes/pkg/features"
 	kubeproxyconfig "k8s.io/kubernetes/pkg/proxy/apis/config"
 	"k8s.io/utils/ptr"
 )
@@ -63,8 +66,9 @@ func TestValidateKubeProxyConfiguration(t *testing.T) {
 	newPath := field.NewPath("KubeProxyConfiguration")
 
 	testCases := map[string]struct {
-		mutateConfigFunc func(*kubeproxyconfig.KubeProxyConfiguration)
-		expectedErrs     field.ErrorList
+		mutateConfigFunc    func(*kubeproxyconfig.KubeProxyConfiguration)
+		expectedErrs        field.ErrorList
+		enableKubeProxyIPVS *bool
 	}{
 		"basic config, unspecified Mode": {
 			mutateConfigFunc: func(_ *kubeproxyconfig.KubeProxyConfiguration) {},
@@ -77,6 +81,24 @@ func TestValidateKubeProxyConfiguration(t *testing.T) {
 					config.Mode = kubeproxyconfig.ProxyModeIPVS
 				}
 			},
+		},
+		"Mode specified to ipvs - featuregate set to default": {
+			mutateConfigFunc: func(config *kubeproxyconfig.KubeProxyConfiguration) {
+				config.Mode = kubeproxyconfig.ProxyModeIPVS
+			},
+		},
+		"Mode specified to ipvs - featuregate enabled": {
+			mutateConfigFunc: func(config *kubeproxyconfig.KubeProxyConfiguration) {
+				config.Mode = kubeproxyconfig.ProxyModeIPVS
+			},
+			enableKubeProxyIPVS: ptr.To[bool](true),
+		},
+		"Mode specified to ipvs - featuregate disabled": {
+			mutateConfigFunc: func(config *kubeproxyconfig.KubeProxyConfiguration) {
+				config.Mode = kubeproxyconfig.ProxyModeIPVS
+			},
+			enableKubeProxyIPVS: ptr.To[bool](false),
+			expectedErrs:        field.ErrorList{field.Invalid(newPath.Child("Mode").Child("ProxyMode"), "ipvs", "must be iptables, nftables or blank (blank means the best-available proxy [currently iptables])")},
 		},
 		"empty HealthzBindAddress": {
 			mutateConfigFunc: func(config *kubeproxyconfig.KubeProxyConfiguration) {
@@ -187,6 +209,11 @@ func TestValidateKubeProxyConfiguration(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			config := baseConfig.DeepCopy()
 			testCase.mutateConfigFunc(config)
+			if testCase.enableKubeProxyIPVS != nil {
+				featuregatetesting.SetFeatureGatesDuringTest(t, utilfeature.DefaultFeatureGate, featuregatetesting.FeatureOverrides{
+					features.KubeProxyIPVS: *testCase.enableKubeProxyIPVS,
+				})
+			}
 			errs := Validate(config)
 			if len(testCase.expectedErrs) == 0 {
 				assert.Equal(t, field.ErrorList{}, errs, "expected no validation errors")
