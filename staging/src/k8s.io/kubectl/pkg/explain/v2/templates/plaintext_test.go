@@ -81,6 +81,51 @@ var (
 		delete(paths, "/apis/batch/v1/namespaces/{namespace}/cronjobs/{name}")
 		return res
 	}()
+
+	nestedWidgetGVR = schema.GroupVersionResource{
+		Group:    "example.com",
+		Version:  "v1",
+		Resource: "widgets",
+	}
+
+	nestedWidgetOpenAPI map[string]interface{} = map[string]interface{}{
+		"paths": map[string]interface{}{
+			"/apis/example.com/v1/widgets": map[string]interface{}{
+				"get": map[string]interface{}{
+					"x-kubernetes-group-version-kind": map[string]interface{}{
+						"group":   "example.com",
+						"version": "v1",
+						"kind":    "Widget",
+					},
+				},
+			},
+		},
+		"components": map[string]interface{}{
+			"schemas": map[string]interface{}{
+				"com.example.v1.Widget": map[string]interface{}{
+					"type": "object",
+					"x-kubernetes-group-version-kind": []map[string]interface{}{
+						{"group": "example.com", "version": "v1", "kind": "Widget"},
+					},
+					"properties": map[string]interface{}{
+						"name": map[string]interface{}{"type": "string"},
+						"meta": map[string]interface{}{
+							"type": "object",
+							"properties": map[string]interface{}{
+								"id": map[string]interface{}{"type": "string"},
+								"tags": map[string]interface{}{
+									"type": "object",
+									"properties": map[string]interface{}{
+										"key": map[string]interface{}{"type": "string"},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
 )
 
 type testCase struct {
@@ -121,6 +166,15 @@ type checkEquals string
 func (c checkEquals) doCheck(output string, err error) error {
 	if output != string(c) {
 		return fmt.Errorf("output is not equal to expectation:\n%v", cmp.Diff(string(c), output))
+	}
+	return nil
+}
+
+type checkNotContains string
+
+func (c checkNotContains) doCheck(output string, err error) error {
+	if strings.Contains(output, string(c)) {
+		return fmt.Errorf("expected output not to contain '%v' but it did:\n%v", string(c), output)
 	}
 	return nil
 }
@@ -985,6 +1039,71 @@ func TestPlaintext(t *testing.T) {
 				checkContains("Widget naming conventions"),
 				checkContains("URL: https://example.com/docs/naming"),
 				checkContains("size of the widget"),
+			},
+		},
+		{
+			Name: "MaxDepthZeroIsUnlimited",
+			Context: v2.TemplateContext{
+				Document:  nestedWidgetOpenAPI,
+				GVR:       nestedWidgetGVR,
+				FieldPath: nil,
+				Recursive: true,
+				MaxDepth:  0,
+			},
+			Checks: []check{
+				checkEquals("GROUP:      example.com\nKIND:       Widget\nVERSION:    v1\n\nDESCRIPTION:\n    <empty>\nFIELDS:\n  meta\t<Object>\n    id\t<string>\n    tags\t<Object>\n      key\t<string>\n  name\t<string>\n\n"),
+			},
+		},
+		{
+			Name: "MaxDepthOneStopsAtTopLevelFields",
+			Context: v2.TemplateContext{
+				Document:  nestedWidgetOpenAPI,
+				GVR:       nestedWidgetGVR,
+				FieldPath: nil,
+				Recursive: true,
+				MaxDepth:  1,
+			},
+			Checks: []check{
+				checkEquals("GROUP:      example.com\nKIND:       Widget\nVERSION:    v1\n\nDESCRIPTION:\n    <empty>\nFIELDS:\n  meta\t<Object>\n  name\t<string>\n\n"),
+			},
+		},
+		{
+			Name: "MaxDepthTwoExpandsOneLevelDeeper",
+			Context: v2.TemplateContext{
+				Document:  nestedWidgetOpenAPI,
+				GVR:       nestedWidgetGVR,
+				FieldPath: nil,
+				Recursive: true,
+				MaxDepth:  2,
+			},
+			Checks: []check{
+				checkEquals("GROUP:      example.com\nKIND:       Widget\nVERSION:    v1\n\nDESCRIPTION:\n    <empty>\nFIELDS:\n  meta\t<Object>\n    id\t<string>\n    tags\t<Object>\n  name\t<string>\n\n"),
+			},
+		},
+		{
+			Name: "MaxDepthLargerThanSchemaEqualsUnlimited",
+			Context: v2.TemplateContext{
+				Document:  nestedWidgetOpenAPI,
+				GVR:       nestedWidgetGVR,
+				FieldPath: nil,
+				Recursive: true,
+				MaxDepth:  100,
+			},
+			Checks: []check{
+				checkEquals("GROUP:      example.com\nKIND:       Widget\nVERSION:    v1\n\nDESCRIPTION:\n    <empty>\nFIELDS:\n  meta\t<Object>\n    id\t<string>\n    tags\t<Object>\n      key\t<string>\n  name\t<string>\n\n"),
+			},
+		},
+		{
+			Name: "MaxDepthIgnoredWhenRecursiveFalse",
+			Context: v2.TemplateContext{
+				Document:  nestedWidgetOpenAPI,
+				GVR:       nestedWidgetGVR,
+				FieldPath: nil,
+				Recursive: false,
+				MaxDepth:  5,
+			},
+			Checks: []check{
+				checkEquals("GROUP:      example.com\nKIND:       Widget\nVERSION:    v1\n\nDESCRIPTION:\n    <empty>\nFIELDS:\n  meta\t<Object>\n    <no description>\n\n  name\t<string>\n    <no description>\n\n\n"),
 			},
 		},
 	}
