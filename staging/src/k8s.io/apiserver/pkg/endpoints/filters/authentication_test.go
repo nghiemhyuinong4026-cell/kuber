@@ -662,9 +662,9 @@ func TestUnauthenticatedHTTP2ClientConnectionClose(t *testing.T) {
 					// Disable connection pooling to avoid additional connections
 					// that cause the test to flake
 					tr.MaxIdleConnsPerHost = -1
-					if err := http2.ConfigureTransport(tr); err != nil {
-						t.Fatal(err)
-					}
+					tr.Protocols = new(http.Protocols)
+					tr.Protocols.SetHTTP1(true)
+					tr.Protocols.SetHTTP2(true)
 				}
 
 				client := &http.Client{

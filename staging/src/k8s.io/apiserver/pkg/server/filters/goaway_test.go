@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -226,11 +227,10 @@ func requestGOAWAYServer(client *http.Client, serverBaseURL, url string) (<-chan
 			for {
 				n, err := resp.Body.Read(buffer)
 				if err != nil {
-					// urlWatch will receive io.EOF,
-					// urlWatchWithGoaway will receive http2.GoAwayError
-					if err == io.EOF {
-						err = nil
-					} else if _, ok := err.(http2.GoAwayError); ok {
+					// urlWatch ends with io.EOF; urlWatchWithGoaway ends when the
+					// server sends GOAWAY, which net/http's native HTTP/2 surfaces
+					// either as io.EOF or as an error mentioning GOAWAY.
+					if err == io.EOF || strings.Contains(err.Error(), "GOAWAY") {
 						err = nil
 					}
 
@@ -332,9 +332,9 @@ func TestClientReceivedGOAWAY(t *testing.T) {
 					return dialFn(network, addr, tlsConfig)
 				},
 			}
-			if err := http2.ConfigureTransport(tr); err != nil {
-				t.Fatalf("failed to configure http transport, err: %v", err)
-			}
+			tr.Protocols = new(http.Protocols)
+			tr.Protocols.SetHTTP1(true)
+			tr.Protocols.SetHTTP2(true)
 
 			client := &http.Client{
 				Transport: tr,
@@ -434,9 +434,9 @@ func TestGOAWAYConcurrency(t *testing.T) {
 		TLSClientConfig:     tlsConfig,
 		MaxIdleConnsPerHost: 25,
 	}
-	if err := http2.ConfigureTransport(tr); err != nil {
-		t.Fatalf("failed to configure http transport, err: %v", err)
-	}
+	tr.Protocols = new(http.Protocols)
+	tr.Protocols.SetHTTP1(true)
+	tr.Protocols.SetHTTP2(true)
 
 	client := &http.Client{
 		Transport: tr,
