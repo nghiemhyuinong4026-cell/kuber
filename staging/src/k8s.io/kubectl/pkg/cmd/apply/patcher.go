@@ -71,7 +71,7 @@ type Patcher struct {
 	BackOff   clockwork.Clock
 
 	Force             bool
-	CascadingStrategy metav1.DeletionPropagation
+	CascadingStrategy *metav1.DeletionPropagation
 	Timeout           time.Duration
 	GracePeriod       int
 

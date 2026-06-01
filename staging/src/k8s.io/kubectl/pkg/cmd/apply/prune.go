@@ -41,7 +41,7 @@ type pruner struct {
 	labelSelector     string
 	fieldSelector     string
 
-	cascadingStrategy metav1.DeletionPropagation
+	cascadingStrategy *metav1.DeletionPropagation
 	dryRunStrategy    cmdutil.DryRunStrategy
 	gracePeriod       int
 
@@ -144,7 +144,7 @@ func (p *pruner) delete(namespace, name string, mapping *meta.RESTMapping) error
 	return runDelete(ctx, namespace, name, mapping, p.dynamicClient, p.cascadingStrategy, p.gracePeriod, p.dryRunStrategy == cmdutil.DryRunServer)
 }
 
-func runDelete(ctx context.Context, namespace, name string, mapping *meta.RESTMapping, c dynamic.Interface, cascadingStrategy metav1.DeletionPropagation, gracePeriod int, serverDryRun bool) error {
+func runDelete(ctx context.Context, namespace, name string, mapping *meta.RESTMapping, c dynamic.Interface, cascadingStrategy *metav1.DeletionPropagation, gracePeriod int, serverDryRun bool) error {
 	options := asDeleteOptions(cascadingStrategy, gracePeriod)
 	if serverDryRun {
 		options.DryRun = []string{metav1.DryRunAll}
@@ -152,11 +152,11 @@ func runDelete(ctx context.Context, namespace, name string, mapping *meta.RESTMa
 	return c.Resource(mapping.Resource).Namespace(namespace).Delete(ctx, name, options)
 }
 
-func asDeleteOptions(cascadingStrategy metav1.DeletionPropagation, gracePeriod int) metav1.DeleteOptions {
+func asDeleteOptions(cascadingStrategy *metav1.DeletionPropagation, gracePeriod int) metav1.DeleteOptions {
 	options := metav1.DeleteOptions{}
 	if gracePeriod >= 0 {
 		options = *metav1.NewDeleteOptions(int64(gracePeriod))
 	}
-	options.PropagationPolicy = &cascadingStrategy
+	options.PropagationPolicy = cascadingStrategy
 	return options
 }

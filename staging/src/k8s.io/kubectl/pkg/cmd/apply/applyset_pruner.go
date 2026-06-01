@@ -34,7 +34,7 @@ import (
 )
 
 type ApplySetDeleteOptions struct {
-	CascadingStrategy metav1.DeletionPropagation
+	CascadingStrategy *metav1.DeletionPropagation
 	DryRunStrategy    cmdutil.DryRunStrategy
 	GracePeriod       int
 
