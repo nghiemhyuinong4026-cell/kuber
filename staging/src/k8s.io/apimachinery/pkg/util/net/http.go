@@ -176,9 +176,18 @@ func pingTimeoutSeconds() int {
 }
 
 func configureHTTP2Transport(t *http.Transport) error {
-	t2, err := http2.ConfigureTransports(t)
-	if err != nil {
-		return err
+	// Ensure a non-nil TLSClientConfig; callers may rely on it being set once
+	// the transport has been configured for HTTP/2.
+	if t.TLSClientConfig == nil {
+		t.TLSClientConfig = &tls.Config{}
+	}
+	if t.Protocols == nil {
+		t.Protocols = new(http.Protocols)
+		t.Protocols.SetHTTP1(true)
+	}
+	t.Protocols.SetHTTP2(true)
+	if t.HTTP2 == nil {
+		t.HTTP2 = new(http.HTTP2Config)
 	}
 	// The following enables the HTTP/2 connection health check added in
 	// https://github.com/golang/net/pull/55. The health check detects and
@@ -188,8 +197,8 @@ func configureHTTP2Transport(t *http.Transport) error {
 	// by default, which caused
 	// https://github.com/kubernetes/client-go/issues/374 and
 	// https://github.com/kubernetes/kubernetes/issues/87615.
-	t2.ReadIdleTimeout = time.Duration(readIdleTimeoutSeconds()) * time.Second
-	t2.PingTimeout = time.Duration(pingTimeoutSeconds()) * time.Second
+	t.HTTP2.SendPingTimeout = time.Duration(readIdleTimeoutSeconds()) * time.Second
+	t.HTTP2.PingTimeout = time.Duration(pingTimeoutSeconds()) * time.Second
 	return nil
 }
 

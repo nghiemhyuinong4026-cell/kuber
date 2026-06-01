@@ -23,7 +23,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -1018,9 +1017,9 @@ func newClient(useNewConnection bool) *http.Client {
 		TLSClientConfig:   tlsConfig,
 		DisableKeepAlives: useNewConnection,
 	}
-	if err := http2.ConfigureTransport(tr); err != nil {
-		log.Fatalf("Failed to configure HTTP2 transport: %v", err)
-	}
+	tr.Protocols = new(http.Protocols)
+	tr.Protocols.SetHTTP1(true)
+	tr.Protocols.SetHTTP2(true)
 	return &http.Client{
 		Timeout:   0,
 		Transport: tr,
