@@ -597,19 +597,25 @@ func (w *watchCache) waitAndListExactRV(ctx context.Context, key, continueKey st
 	} else {
 		err = w.waitUntilFreshAndBlock(ctx, resourceVersion)
 	}
-	defer w.RUnlock()
+	var snap store.OrderedLister
+	func() {
+		defer w.RUnlock()
+		if err != nil {
+			return
+		}
+		if w.snapshots == nil {
+			err = errors.NewResourceExpired(fmt.Sprintf("too old resource version: %d", resourceVersion))
+			return
+		}
+		var ok bool
+		if snap, ok = w.snapshots.GetLessOrEqual(resourceVersion); !ok {
+			err = errors.NewResourceExpired(fmt.Sprintf("too old resource version: %d", resourceVersion))
+		}
+	}()
 	if err != nil {
 		return listResp{}, "", err
 	}
-
-	if w.snapshots == nil {
-		return listResp{}, "", errors.NewResourceExpired(fmt.Sprintf("too old resource version: %d", resourceVersion))
-	}
-	store, ok := w.snapshots.GetLessOrEqual(resourceVersion)
-	if !ok {
-		return listResp{}, "", errors.NewResourceExpired(fmt.Sprintf("too old resource version: %d", resourceVersion))
-	}
-	items := store.ListPrefix(key, continueKey)
+	items := snap.ListPrefix(key, continueKey)
 	return listResp{
 		Items:           items,
 		ResourceVersion: resourceVersion,
@@ -632,11 +638,32 @@ func (w *watchCache) waitAndListLatestRV(ctx context.Context, resourceVersion ui
 	} else {
 		err = w.waitUntilFreshAndBlock(ctx, resourceVersion)
 	}
-	defer w.RUnlock()
+	var snap store.OrderedLister
+	var snapRV uint64
+	func() {
+		defer w.RUnlock()
+		if err != nil {
+			return
+		}
+		if len(matchValues) == 0 && w.snapshots != nil && w.snapshottingEnabled.Load() {
+			if _, ok := w.store.(store.OrderedLister); ok {
+				snapRV = w.resourceVersion
+				snap, _ = w.snapshots.GetLessOrEqual(snapRV)
+				if snap != nil {
+					return
+				}
+			}
+		}
+		resp, index, err = w.listLatestRV(key, continueKey, matchValues)
+	}()
 	if err != nil {
 		return listResp{}, "", err
 	}
-	return w.listLatestRV(key, continueKey, matchValues)
+	if snap != nil {
+		items := snap.ListPrefix(key, continueKey)
+		return listResp{Items: items, ResourceVersion: snapRV}, "", nil
+	}
+	return resp, index, nil
 }
 
 func (w *watchCache) listLatestRV(key, continueKey string, matchValues []storage.MatchValue) (resp listResp, index string, err error) {
