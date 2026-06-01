@@ -41,37 +41,45 @@ var _ = SIGDescribe("WorkloadAwarePreemption", framework.WithFeatureGate(feature
 	f := framework.NewDefaultFramework("workload-aware-preemption")
 	f.NamespacePodSecurityLevel = admissionapi.LevelPrivileged
 
-	setupPodGroup := func(ctx context.Context, pg *schedulingv1alpha3.PodGroup) func() {
+	createPodGroup := func(ctx context.Context, pg *schedulingv1alpha3.PodGroup) {
 		cs := f.ClientSet
 		ns := f.Namespace.Name
 		_, err := cs.SchedulingV1alpha3().PodGroups(ns).Create(ctx, pg, metav1.CreateOptions{})
 		framework.ExpectNoError(err, "failed to create PodGroup %s", pg.Name)
-		return func() {
-			ginkgo.By("Deleting PodGroup")
-			err := cs.SchedulingV1alpha3().PodGroups(ns).Delete(ctx, pg.Name, metav1.DeleteOptions{})
-			framework.ExpectNoError(err, "failed to delete PodGroup")
-		}
 	}
 
-	setupPriorityClass := func(ctx context.Context, pc *schedulingv1.PriorityClass) func() {
+	deletePodGroup := func(ctx context.Context, name string) {
+		cs := f.ClientSet
+		ns := f.Namespace.Name
+		ginkgo.By("Deleting PodGroup")
+		err := cs.SchedulingV1alpha3().PodGroups(ns).Delete(ctx, name, metav1.DeleteOptions{})
+		framework.ExpectNoError(err, "failed to delete PodGroup")
+	}
+
+	createPriorityClass := func(ctx context.Context, pc *schedulingv1.PriorityClass) {
 		cs := f.ClientSet
 		_, err := cs.SchedulingV1().PriorityClasses().Create(ctx, pc, metav1.CreateOptions{})
 		framework.ExpectNoError(err, "failed to create priority class %s", pc.Name)
-		return func() {
-			err := cs.SchedulingV1().PriorityClasses().Delete(ctx, pc.Name, metav1.DeleteOptions{})
-			framework.ExpectNoError(err, "failed to delete priority class: %s", pc.Name)
-		}
 	}
 
-	setupExtendedResource := func(ctx context.Context, nodeName string) func() {
+	deletePriorityClass := func(ctx context.Context, name string) {
+		cs := f.ClientSet
+		err := cs.SchedulingV1().PriorityClasses().Delete(ctx, name, metav1.DeleteOptions{})
+		framework.ExpectNoError(err, "failed to delete priority class: %s", name)
+	}
+
+	addExtendedResource := func(ctx context.Context, nodeName string) {
 		cs := f.ClientSet
 		resName := v1.ResourceName(extendedResourceName)
 		ginkgo.By("Adding extended resource to node")
 		e2enode.AddExtendedResource(ctx, cs, nodeName, resName, resource.MustParse("2"))
-		return func() {
-			ginkgo.By("Removing extended resource from node")
-			e2enode.RemoveExtendedResource(ctx, cs, nodeName, resName)
-		}
+	}
+
+	removeExtendedResource := func(ctx context.Context, nodeName string) {
+		cs := f.ClientSet
+		resName := v1.ResourceName(extendedResourceName)
+		ginkgo.By("Removing extended resource from node")
+		e2enode.RemoveExtendedResource(ctx, cs, nodeName, resName)
 	}
 
 	makePod := func(nodeName string, name, pgName string, priority string) *v1.Pod {
@@ -127,17 +135,20 @@ var _ = SIGDescribe("WorkloadAwarePreemption", framework.WithFeatureGate(feature
 		ginkgo.By("Creating PriorityClasses")
 		lowPriorityName := "low-priority-" + ns
 		highPriorityName := "high-priority-" + ns
-		defer setupPriorityClass(ctx, &schedulingv1.PriorityClass{
+		createPriorityClass(ctx, &schedulingv1.PriorityClass{
 			ObjectMeta: metav1.ObjectMeta{Name: lowPriorityName},
 			Value:      100,
-		})()
-		defer setupPriorityClass(ctx, &schedulingv1.PriorityClass{
+		})
+		defer deletePriorityClass(ctx, lowPriorityName)
+		createPriorityClass(ctx, &schedulingv1.PriorityClass{
 			ObjectMeta: metav1.ObjectMeta{Name: highPriorityName},
 			Value:      1000,
-		})()
+		})
+		defer deletePriorityClass(ctx, highPriorityName)
 
 		nodeName := getNodeName(ctx)
-		defer setupExtendedResource(ctx, nodeName)()
+		addExtendedResource(ctx, nodeName)
+		defer removeExtendedResource(ctx, nodeName)
 
 		ginkgo.By("Creating PG-all (Gang, All disruption)")
 		pgAllName := "pg-all-" + ns
@@ -151,7 +162,8 @@ var _ = SIGDescribe("WorkloadAwarePreemption", framework.WithFeatureGate(feature
 				DisruptionMode: &schedulingv1alpha3.DisruptionMode{All: &schedulingv1alpha3.AllDisruptionMode{}},
 			},
 		}
-		defer setupPodGroup(ctx, pgAll)()
+		createPodGroup(ctx, pgAll)
+		defer deletePodGroup(ctx, pgAll.Name)
 
 		ginkgo.By("Creating pods for PG-all")
 		all1 := makePod(nodeName, "all1", pgAllName, lowPriorityName)
@@ -177,7 +189,8 @@ var _ = SIGDescribe("WorkloadAwarePreemption", framework.WithFeatureGate(feature
 				},
 			},
 		}
-		defer setupPodGroup(ctx, pgPreemptor)()
+		createPodGroup(ctx, pgPreemptor)
+		defer deletePodGroup(ctx, pgPreemptor.Name)
 
 		ginkgo.By("Creating pods for PG-preemptor")
 		hp1 := makePod(nodeName, "hp1", pgPreemptorName, highPriorityName)
@@ -188,8 +201,8 @@ var _ = SIGDescribe("WorkloadAwarePreemption", framework.WithFeatureGate(feature
 		verifyPodRunningOnNode(ctx, hp1.Name, nodeName)
 
 		ginkgo.By("Verifying all pods in PG-all are preempted")
-		gomega.Expect(isPodPreempted(ctx, all1.Name)).To(gomega.BeTrue())
-		gomega.Expect(isPodPreempted(ctx, all2.Name)).To(gomega.BeTrue())
+		gomega.Expect(isPodPreempted(ctx, all1.Name)).To(gomega.BeTrueBecause("pod %s should be preempted", all1.Name))
+		gomega.Expect(isPodPreempted(ctx, all2.Name)).To(gomega.BeTrueBecause("pod %s should be preempted", all2.Name))
 	})
 
 	f.It("should preempt partial group with Single disruption mode", func(ctx context.Context) {
@@ -200,18 +213,21 @@ var _ = SIGDescribe("WorkloadAwarePreemption", framework.WithFeatureGate(feature
 		lowPriorityName := "low-priority-" + ns
 		highPriorityName := "high-priority-" + ns
 
-		defer setupPriorityClass(ctx, &schedulingv1.PriorityClass{
+		createPriorityClass(ctx, &schedulingv1.PriorityClass{
 			ObjectMeta: metav1.ObjectMeta{Name: lowPriorityName},
 			Value:      100,
-		})()
-		defer setupPriorityClass(ctx, &schedulingv1.PriorityClass{
+		})
+		defer deletePriorityClass(ctx, lowPriorityName)
+		createPriorityClass(ctx, &schedulingv1.PriorityClass{
 			ObjectMeta: metav1.ObjectMeta{Name: highPriorityName},
 			Value:      1000,
-		})()
+		})
+		defer deletePriorityClass(ctx, highPriorityName)
 
 		nodeName := getNodeName(ctx)
 
-		defer setupExtendedResource(ctx, nodeName)()
+		addExtendedResource(ctx, nodeName)
+		defer removeExtendedResource(ctx, nodeName)
 
 		ginkgo.By("Creating PG-single (Basic, Single disruption)")
 		pgSingleName := "pg-single-" + ns
@@ -225,7 +241,8 @@ var _ = SIGDescribe("WorkloadAwarePreemption", framework.WithFeatureGate(feature
 				DisruptionMode: &schedulingv1alpha3.DisruptionMode{Single: &schedulingv1alpha3.SingleDisruptionMode{}},
 			},
 		}
-		defer setupPodGroup(ctx, pgSingle)()
+		createPodGroup(ctx, pgSingle)
+		defer deletePodGroup(ctx, pgSingle.Name)
 
 		ginkgo.By("Creating pods for PG-single")
 
@@ -252,7 +269,8 @@ var _ = SIGDescribe("WorkloadAwarePreemption", framework.WithFeatureGate(feature
 				},
 			},
 		}
-		defer setupPodGroup(ctx, pgPreemptor)()
+		createPodGroup(ctx, pgPreemptor)
+		defer deletePodGroup(ctx, pgPreemptor.Name)
 
 		ginkgo.By("Creating pods for PG-preemptor")
 		hp1 := makePod(nodeName, "hp1", pgPreemptorName, highPriorityName)
@@ -283,18 +301,21 @@ var _ = SIGDescribe("WorkloadAwarePreemption", framework.WithFeatureGate(feature
 		lowPriorityName := "low-priority-" + ns
 		highPriorityName := "high-priority-" + ns
 
-		defer setupPriorityClass(ctx, &schedulingv1.PriorityClass{
+		createPriorityClass(ctx, &schedulingv1.PriorityClass{
 			ObjectMeta: metav1.ObjectMeta{Name: lowPriorityName},
 			Value:      100,
-		})()
-		defer setupPriorityClass(ctx, &schedulingv1.PriorityClass{
+		})
+		defer deletePriorityClass(ctx, lowPriorityName)
+		createPriorityClass(ctx, &schedulingv1.PriorityClass{
 			ObjectMeta: metav1.ObjectMeta{Name: highPriorityName},
 			Value:      1000,
-		})()
+		})
+		defer deletePriorityClass(ctx, highPriorityName)
 
 		nodeName := getNodeName(ctx)
 
-		defer setupExtendedResource(ctx, nodeName)()
+		addExtendedResource(ctx, nodeName)
+		defer removeExtendedResource(ctx, nodeName)
 
 		ginkgo.By("Creating PG-single (Basic, Single disruption)")
 		pgSingleName := "pg-single-" + ns
@@ -308,7 +329,8 @@ var _ = SIGDescribe("WorkloadAwarePreemption", framework.WithFeatureGate(feature
 				DisruptionMode: &schedulingv1alpha3.DisruptionMode{Single: &schedulingv1alpha3.SingleDisruptionMode{}},
 			},
 		}
-		defer setupPodGroup(ctx, pgSingle)()
+		createPodGroup(ctx, pgSingle)
+		defer deletePodGroup(ctx, pgSingle.Name)
 
 		ginkgo.By("Creating pods for PG-single")
 
