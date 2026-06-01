@@ -239,15 +239,20 @@ func (cache *cacheImpl) UpdateSnapshot(logger klog.Logger, nodeSnapshot *Snapsho
 			if (len(existing.PodsWithRequiredAntiAffinity) > 0) != (len(clone.PodsWithRequiredAntiAffinity) > 0) {
 				updateNodesHavePodsWithRequiredAntiAffinity = true
 			}
-			cache.applyPVCRefCountDelta(node.info, nodeSnapshot)
+			cache.applyPVCRefCountDelta(logger, node.info, nodeSnapshot)
 			// We need to preserve the original pointer of the NodeInfo struct since it
 			// is used in the NodeInfoList, which we may not update.
 			*existing = *clone
 		} else {
 			// Node was deleted: treat its entire remaining PVCRefCounts as a negative delta
-			for pvcKey := range node.info.PVCRefCounts {
-				nodeSnapshot.usedPVCRefCounts[pvcKey]--
-				if nodeSnapshot.usedPVCRefCounts[pvcKey] <= 0 {
+			for pvcKey, count := range node.info.PVCRefCounts {
+				nodeSnapshot.usedPVCRefCounts[pvcKey] -= count
+				if refCount := nodeSnapshot.usedPVCRefCounts[pvcKey]; refCount <= 0 {
+					if refCount < 0 {
+						logger.Error(errors.New("unexpected negative PVC ref counts"),
+							fmt.Sprintf("pvc %s on node %s had negative ref count %v",
+								pvcKey, node.info.GetName(), nodeSnapshot.usedPVCRefCounts[pvcKey]))
+					}
 					delete(nodeSnapshot.usedPVCRefCounts, pvcKey)
 				}
 			}
@@ -313,7 +318,7 @@ func (cache *cacheImpl) updatePodGroupStateSnapshot(snapshot *Snapshot) {
 
 // applyPVCRefCountDelta applies the existing deltas from PVCRefCountsDelta map to
 // the snapshot. Lastly, PVCRefCountsDelta will be reset to empty.
-func (cache *cacheImpl) applyPVCRefCountDelta(node *framework.NodeInfo, snapshot *Snapshot) {
+func (cache *cacheImpl) applyPVCRefCountDelta(logger klog.Logger, node *framework.NodeInfo, snapshot *Snapshot) {
 	node.PVCRefCountsDeltaMutex.Lock()
 	defer node.PVCRefCountsDeltaMutex.Unlock()
 	for pvcKey, delta := range node.PVCRefCountsDelta {
@@ -321,7 +326,12 @@ func (cache *cacheImpl) applyPVCRefCountDelta(node *framework.NodeInfo, snapshot
 			continue
 		}
 		snapshot.usedPVCRefCounts[pvcKey] += delta
-		if snapshot.usedPVCRefCounts[pvcKey] <= 0 {
+		if count := snapshot.usedPVCRefCounts[pvcKey]; count <= 0 {
+			if count < 0 {
+				logger.Error(errors.New("unexpected negative PVC ref counts"),
+					fmt.Sprintf("pvc %s on node %s had negative ref count %v",
+						pvcKey, node.GetName(), snapshot.usedPVCRefCounts[pvcKey]))
+			}
 			delete(snapshot.usedPVCRefCounts, pvcKey)
 		}
 	}
@@ -356,10 +366,6 @@ func (cache *cacheImpl) updateNodeInfoSnapshotList(logger klog.Logger, snapshot 
 					defer nodeInfo.PVCRefCountsDeltaMutex.Unlock()
 					for key, value := range nodeInfo.PVCRefCounts {
 						snapshot.usedPVCRefCounts[key] += value
-					}
-					// resetting the delta map because the snapshot's PVC counter is fully reset
-					if len(nodeInfo.PVCRefCountsDelta) > 0 {
-						nodeInfo.PVCRefCountsDelta = make(map[string]int)
 					}
 				}()
 			} else {
