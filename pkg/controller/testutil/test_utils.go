@@ -39,6 +39,7 @@ import (
 	v1apply "k8s.io/client-go/applyconfigurations/core/v1"
 	"k8s.io/client-go/kubernetes/fake"
 	v1core "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	ref "k8s.io/client-go/tools/reference"
 	utilnode "k8s.io/component-helpers/node/topology"
@@ -201,6 +202,11 @@ func (m *FakeNodeHandler) Delete(_ context.Context, id string, opt metav1.Delete
 	}()
 	m.DeletedNodes = append(m.DeletedNodes, NewNode(id))
 	return nil
+}
+
+// DeleteWithResult deletes the status of a Node from the fake store.
+func (m *FakeNodeHandler) DeleteWithResult(_ context.Context, name string, _ metav1.DeleteOptions) (rest.Result, error) {
+	return rest.Result{}, nil
 }
 
 // DeleteCollection deletes a collection of Nodes from the fake store.

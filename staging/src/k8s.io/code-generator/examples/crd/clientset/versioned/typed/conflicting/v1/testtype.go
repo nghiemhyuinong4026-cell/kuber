@@ -25,6 +25,7 @@ import (
 	types "k8s.io/apimachinery/pkg/types"
 	watch "k8s.io/apimachinery/pkg/watch"
 	gentype "k8s.io/client-go/gentype"
+	rest "k8s.io/client-go/rest"
 	conflictingv1 "k8s.io/code-generator/examples/crd/apis/conflicting/v1"
 	applyconfigurationconflictingv1 "k8s.io/code-generator/examples/crd/applyconfiguration/conflicting/v1"
 	scheme "k8s.io/code-generator/examples/crd/clientset/versioned/scheme"
@@ -43,6 +44,7 @@ type TestTypeInterface interface {
 	// Add a +genclient:noStatus comment above the type to avoid generating UpdateStatus().
 	UpdateStatus(ctx context.Context, testType *conflictingv1.TestType, opts metav1.UpdateOptions) (*conflictingv1.TestType, error)
 	Delete(ctx context.Context, name string, opts metav1.DeleteOptions) error
+	DeleteWithResult(ctx context.Context, name string, opts metav1.DeleteOptions) (rest.Result, error)
 	DeleteCollection(ctx context.Context, opts metav1.DeleteOptions, listOpts metav1.ListOptions) error
 	Get(ctx context.Context, name string, opts metav1.GetOptions) (*conflictingv1.TestType, error)
 	List(ctx context.Context, opts metav1.ListOptions) (*conflictingv1.TestTypeList, error)
