@@ -951,3 +951,10 @@ func removeAll(dir string, t *testing.T) {
 		t.Fatalf("unable to remove dir %s: %v", dir, err)
 	}
 }
+
+func removeAll(dir string, t *testing.T) {
+	t.Helper()
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatalf("unable to remove dir %s: %v", dir, err)
+	}
+}
