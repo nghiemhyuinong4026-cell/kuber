@@ -26,7 +26,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
-	"k8s.io/client-go/tools/record"
 	registerapi "k8s.io/kubelet/pkg/apis/pluginregistration/v1"
 	"k8s.io/kubernetes/pkg/kubelet/pluginmanager/cache"
 	"k8s.io/kubernetes/pkg/kubelet/pluginmanager/operationexecutor"
@@ -144,10 +143,7 @@ func Test_Run_Positive_DoNothing(t *testing.T) {
 
 	dsw := cache.NewDesiredStateOfWorld()
 	asw := cache.NewActualStateOfWorld()
-	fakeRecorder := &record.FakeRecorder{}
-	oex := operationexecutor.NewOperationExecutor(operationexecutor.NewOperationGenerator(
-		fakeRecorder,
-	))
+	oex := operationexecutor.NewOperationExecutor(operationexecutor.NewOperationGenerator())
 	reconciler := NewReconciler(
 		oex,
 		reconcilerLoopSleepDuration,
@@ -176,10 +172,7 @@ func Test_Run_Positive_Register(t *testing.T) {
 	dsw := cache.NewDesiredStateOfWorld()
 	asw := cache.NewActualStateOfWorld()
 	di := NewDummyImpl()
-	fakeRecorder := &record.FakeRecorder{}
-	oex := operationexecutor.NewOperationExecutor(operationexecutor.NewOperationGenerator(
-		fakeRecorder,
-	))
+	oex := operationexecutor.NewOperationExecutor(operationexecutor.NewOperationGenerator())
 	reconciler := NewReconciler(
 		oex,
 		reconcilerLoopSleepDuration,
@@ -226,10 +219,7 @@ func Test_Run_Positive_RegisterThenUnregister(t *testing.T) {
 	dsw := cache.NewDesiredStateOfWorld()
 	asw := cache.NewActualStateOfWorld()
 	di := NewDummyImpl()
-	fakeRecorder := &record.FakeRecorder{}
-	oex := operationexecutor.NewOperationExecutor(operationexecutor.NewOperationGenerator(
-		fakeRecorder,
-	))
+	oex := operationexecutor.NewOperationExecutor(operationexecutor.NewOperationGenerator())
 	reconciler := NewReconciler(
 		oex,
 		reconcilerLoopSleepDuration,
@@ -283,10 +273,7 @@ func Test_Run_Positive_ReRegister(t *testing.T) {
 	dsw := cache.NewDesiredStateOfWorld()
 	asw := cache.NewActualStateOfWorld()
 	di := NewDummyImpl()
-	fakeRecorder := &record.FakeRecorder{}
-	oex := operationexecutor.NewOperationExecutor(operationexecutor.NewOperationGenerator(
-		fakeRecorder,
-	))
+	oex := operationexecutor.NewOperationExecutor(operationexecutor.NewOperationGenerator())
 	reconciler := NewReconciler(
 		oex,
 		reconcilerLoopSleepDuration,
