@@ -75,6 +75,7 @@ const (
 	sleepOpcode                  operationCode = "sleep"
 	startCollectingMetricsOpcode operationCode = "startCollectingMetrics"
 	stopCollectingMetricsOpcode  operationCode = "stopCollectingMetrics"
+	stopChurnOpcode              operationCode = "stopChurn"
 	waitForPodGroupsOpcode       operationCode = "waitForPodGroups"
 	startCollectingProfileOpcode operationCode = "startCollectingProfile"
 	stopCollectingProfileOpcode  operationCode = "stopCollectingProfile"
@@ -515,6 +516,7 @@ func (op *op) UnmarshalJSON(b []byte) error {
 		sleepOpcode:                  &sleepOp{},
 		startCollectingMetricsOpcode: &startCollectingMetricsOp{},
 		stopCollectingMetricsOpcode:  &stopCollectingMetricsOp{},
+		stopChurnOpcode:              &stopChurnOp{},
 		waitForPodGroupsOpcode:       &waitForPodGroups{},
 		startCollectingProfileOpcode: &startCollectingProfileOp{},
 		stopCollectingProfileOpcode:  &stopCollectingProfileOp{},
