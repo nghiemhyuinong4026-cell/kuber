@@ -7457,3 +7457,95 @@ func TestHasRestartContainerForNonSidecarInitContainer(t *testing.T) {
 		})
 	}
 }
+
+func TestDropDisabledPodPIDLimitFields(t *testing.T) {
+	pidLimit := resource.MustParse("2048")
+
+	podWithPID := func() *api.PodSpec {
+		return &api.PodSpec{
+			Resources: &api.ResourceRequirements{
+				Limits:   api.ResourceList{api.ResourcePID: pidLimit},
+				Requests: api.ResourceList{api.ResourcePID: pidLimit},
+			},
+			Containers: []api.Container{
+				{Name: "c1", Image: "img"},
+			},
+		}
+	}
+
+	podWithoutPID := func() *api.PodSpec {
+		return &api.PodSpec{
+			Resources: &api.ResourceRequirements{
+				Limits:   api.ResourceList{api.ResourceCPU: resource.MustParse("1")},
+				Requests: api.ResourceList{api.ResourceCPU: resource.MustParse("1")},
+			},
+			Containers: []api.Container{
+				{Name: "c1", Image: "img"},
+			},
+		}
+	}
+
+	tests := []struct {
+		name       string
+		gateOn     bool
+		podSpec    func() *api.PodSpec
+		oldPodSpec func() *api.PodSpec
+		expectPID  bool
+	}{
+		{
+			name:       "gate on: pid field preserved",
+			gateOn:     true,
+			podSpec:    podWithPID,
+			oldPodSpec: func() *api.PodSpec { return nil },
+			expectPID:  true,
+		},
+		{
+			name:       "gate off, no old pod: pid field stripped",
+			gateOn:     false,
+			podSpec:    podWithPID,
+			oldPodSpec: func() *api.PodSpec { return nil },
+			expectPID:  false,
+		},
+		{
+			name:       "gate off, old pod has pid: pid field preserved",
+			gateOn:     false,
+			podSpec:    podWithPID,
+			oldPodSpec: podWithPID,
+			expectPID:  true,
+		},
+		{
+			name:       "gate off, no pid in spec: unrelated fields untouched",
+			gateOn:     false,
+			podSpec:    podWithoutPID,
+			oldPodSpec: func() *api.PodSpec { return nil },
+			expectPID:  false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.PerPodPIDLimit, tt.gateOn)
+
+			newSpec := tt.podSpec()
+			oldSpec := tt.oldPodSpec()
+			dropDisabledPodPIDLimitFields(newSpec, oldSpec)
+
+			_, hasPID := newSpec.Resources.Limits[api.ResourcePID]
+			if hasPID != tt.expectPID {
+				t.Errorf("expected pid in limits=%v, got %v", tt.expectPID, hasPID)
+			}
+		})
+	}
+
+	t.Run("gate off, nil pod resources: no panic", func(t *testing.T) {
+		featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.PerPodPIDLimit, false)
+		spec := &api.PodSpec{
+			Resources:  nil,
+			Containers: []api.Container{{Name: "c1", Image: "img"}},
+		}
+		dropDisabledPodPIDLimitFields(spec, nil)
+		if spec.Resources != nil {
+			t.Errorf("expected Resources to remain nil")
+		}
+	})
+}
