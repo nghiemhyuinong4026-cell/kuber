@@ -972,7 +972,7 @@ func TestAdmitResizeOperation(t *testing.T) {
 				nodeInfoProvider:        NewNodeInfoProviderStubWithPods([]*v1.Pod{oldPod}),
 			}
 
-			result := w.Admit(&PodAdmitAttributes{Pod: admitPod, Operation: tc.operation})
+			result := w.Admit(context.TODO(), &PodAdmitAttributes{Pod: admitPod, Operation: tc.operation})
 			if result.Admit != tc.wantAdmit {
 				t.Errorf("Admit() Admit = %v (reason %q, message %q), want %v",
 					result.Admit, result.Reason, result.Message, tc.wantAdmit)
