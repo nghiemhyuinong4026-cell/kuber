@@ -236,6 +236,32 @@ func (c *watchEventMetricsRecorder) RecordEvent() {
 	c.sizeMetric.Observe(float64(c.byteCount.Swap(0)))
 }
 
+var _ io.Writer = &watchResponseWriter{}
+
+type watchResponseWriter struct {
+	hw      http.ResponseWriter
+	flusher http.Flusher
+}
+
+func newWatchResponseWriter(hw http.ResponseWriter, flusher http.Flusher) *watchResponseWriter {
+	return &watchResponseWriter{hw: hw, flusher: flusher}
+}
+
+func (w *watchResponseWriter) BeginStream(mediaType string) {
+	w.hw.Header().Set("Content-Type", mediaType)
+	w.hw.Header().Set("Transfer-Encoding", "chunked")
+	w.hw.WriteHeader(http.StatusOK)
+	w.flusher.Flush()
+}
+
+func (w *watchResponseWriter) Write(p []byte) (int, error) {
+	return w.hw.Write(p)
+}
+
+func (w *watchResponseWriter) Close() error {
+	return nil
+}
+
 // HandleHTTP serves a series of encoded events via HTTP with Transfer-Encoding: chunked.
 // or over a websocket connection.
 func (s *WatchServer) HandleHTTP(w http.ResponseWriter, req *http.Request) {
@@ -262,7 +288,14 @@ func (s *WatchServer) HandleHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	framer := s.Framer.NewFrameWriter(w)
+	rw := newWatchResponseWriter(w, flusher)
+	defer func() {
+		if err := rw.Close(); err != nil {
+			utilruntime.HandleErrorWithContext(req.Context(), err, "Failed to close watch response writer")
+		}
+	}()
+
+	framer := s.Framer.NewFrameWriter(rw)
 	if framer == nil {
 		// programmer error
 		err := fmt.Errorf("no stream framing support is available for media type %q", s.MediaType)
@@ -276,10 +309,7 @@ func (s *WatchServer) HandleHTTP(w http.ResponseWriter, req *http.Request) {
 	defer cleanup()
 
 	// begin the stream
-	w.Header().Set("Content-Type", s.MediaType)
-	w.Header().Set("Transfer-Encoding", "chunked")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
+	rw.BeginStream(s.MediaType)
 
 	gvr := s.Scope.Resource
 
