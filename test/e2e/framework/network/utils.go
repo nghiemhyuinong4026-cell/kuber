@@ -87,6 +87,8 @@ const (
 	// netexec dial commands
 	// the destination will echo its hostname.
 	echoHostname = "hostname"
+	// the destination will echo its Kubernetes node name (NODE_NAME env var, injected via Downward API).
+	echoNodename = "nodename"
 )
 
 // Option is used to configure the NetworkingTest object
@@ -215,14 +217,25 @@ type NetexecDialResponse struct {
 	Errors    []string `json:"errors"`
 }
 
+// endpointDialCommand returns the netexec dial command appropriate for the endpoint pods.
+// hostNetwork pods report os.Hostname() which diverges from the k8s node name when
+// --hostname-override is in use, so we use the /nodename endpoint (backed by spec.nodeName
+// via Downward API) in that case.
+func (config *NetworkingTestConfig) endpointDialCommand() string {
+	if config.EndpointsHostNetwork {
+		return echoNodename
+	}
+	return echoHostname
+}
+
 // DialFromEndpointContainer executes a curl via kubectl exec in an endpoint container.   Returns an error to be handled by the caller.
 func (config *NetworkingTestConfig) DialFromEndpointContainer(ctx context.Context, protocol, targetIP string, targetPort, maxTries, minTries int, expectedEps sets.String) error {
-	return config.DialFromContainer(ctx, protocol, echoHostname, config.EndpointPods[0].Status.PodIP, targetIP, EndpointHTTPPort, targetPort, maxTries, minTries, expectedEps)
+	return config.DialFromContainer(ctx, protocol, config.endpointDialCommand(), config.EndpointPods[0].Status.PodIP, targetIP, EndpointHTTPPort, targetPort, maxTries, minTries, expectedEps)
 }
 
 // DialFromTestContainer executes a curl via kubectl exec in a test container. Returns an error to be handled by the caller.
 func (config *NetworkingTestConfig) DialFromTestContainer(ctx context.Context, protocol, targetIP string, targetPort, maxTries, minTries int, expectedEps sets.String) error {
-	return config.DialFromContainer(ctx, protocol, echoHostname, config.TestContainerPod.Status.PodIP, targetIP, testContainerHTTPPort, targetPort, maxTries, minTries, expectedEps)
+	return config.DialFromContainer(ctx, protocol, config.endpointDialCommand(), config.TestContainerPod.Status.PodIP, targetIP, testContainerHTTPPort, targetPort, maxTries, minTries, expectedEps)
 }
 
 // DialEchoFromTestContainer executes a curl via kubectl exec in a test container. The response is expected to match the echoMessage,  Returns an error to be handled by the caller.
@@ -248,7 +261,12 @@ func (config *NetworkingTestConfig) DialEchoFromTestContainer(ctx context.Contex
 // expected a response from.
 func (config *NetworkingTestConfig) diagnoseMissingEndpoints(foundEndpoints sets.String) {
 	for _, e := range config.EndpointPods {
-		if foundEndpoints.Has(e.Name) {
+		// hostNetwork pods are identified by node name in responses; regular pods by pod name.
+		key := e.Name
+		if config.EndpointsHostNetwork {
+			key = e.Spec.NodeName
+		}
+		if foundEndpoints.Has(key) {
 			continue
 		}
 		framework.Logf("\nOutput of kubectl describe pod %v/%v:\n", e.Namespace, e.Name)
@@ -258,34 +276,16 @@ func (config *NetworkingTestConfig) diagnoseMissingEndpoints(foundEndpoints sets
 	}
 }
 
-// EndpointHostnames returns a set of hostnames for existing endpoints.
+// EndpointHostnames returns the set of responses expected from endpoint pods.
+// For regular pods this is the pod name (returned by /hostname). For hostNetwork
+// pods, os.Hostname() is unreliable when --hostname-override is in use, so we
+// compare against spec.nodeName (returned by /nodename via the Downward API).
+// xref: https://issues.k8s.io/121018
 func (config *NetworkingTestConfig) EndpointHostnames() sets.String {
 	expectedEps := sets.NewString()
 	for _, p := range config.EndpointPods {
-
 		if config.EndpointsHostNetwork {
-			// Hostname behavior for hostNetwork pods is not well defined and when
-			// using the flag hostname-override in the kubelet, the node reported
-			// hostname on host network pods will not match the node's hostanme.
-			// It seems that the node.status.addresses hostname value is the only
-			// one that matches the value returned by os.Hostname
-			// used by the agnhost web handler, so we'll use that value.
-			// If by any circumstances the node does not provide that hostnae address
-			// we use the value of the node name.
-			// xref: https://issues.k8s.io/126087
-			hostname := p.Spec.NodeSelector["kubernetes.io/hostname"]
-			for _, n := range config.Nodes {
-				if n.Name == p.Spec.NodeSelector["kubernetes.io/hostname"] {
-					for _, address := range n.Status.Addresses {
-						if address.Type == v1.NodeHostName {
-							hostname = address.Address
-							break
-						}
-					}
-					break
-				}
-			}
-			expectedEps.Insert(hostname)
+			expectedEps.Insert(p.Spec.NodeName)
 		} else {
 			expectedEps.Insert(p.Name)
 		}
@@ -362,7 +362,7 @@ func (config *NetworkingTestConfig) DialFromContainer(ctx context.Context, proto
 		// TODO: get rid of this delay #36281
 		time.Sleep(hitEndpointRetryDelay)
 	}
-	if dialCommand == echoHostname {
+	if dialCommand == echoHostname || dialCommand == echoNodename {
 		config.diagnoseMissingEndpoints(responses)
 	}
 	returnMsg := fmt.Errorf("did not find expected responses... \nTries %d\nCommand %v\nretrieved %v\nexpected %v", maxTries, cmd, responses, expectedResponses)
@@ -658,6 +658,17 @@ func (config *NetworkingTestConfig) createNetShellPodSpec(podName, hostname stri
 				ValueFrom: &v1.EnvVarSource{
 					FieldRef: &v1.ObjectFieldSelector{
 						FieldPath: "status.podIPs",
+					},
+				},
+			},
+			{
+				// NODE_NAME is consumed by the /nodename agnhost endpoint.
+				// spec.nodeName is the only reliable node identifier when
+				// --hostname-override is in use; os.Hostname() diverges in that case.
+				Name: "NODE_NAME",
+				ValueFrom: &v1.EnvVarSource{
+					FieldRef: &v1.ObjectFieldSelector{
+						FieldPath: "spec.nodeName",
 					},
 				},
 			},
