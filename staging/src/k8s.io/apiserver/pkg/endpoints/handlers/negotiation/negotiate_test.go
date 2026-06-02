@@ -307,3 +307,83 @@ func BenchmarkNegotiateMediaTypeOptions(b *testing.B) {
 		}
 	}
 }
+
+// TestNegotiateAllMediaTypeOptions exercises the plural matcher used by the Accept
+// fallback path.
+func TestNegotiateAllMediaTypeOptions(t *testing.T) {
+	accepted := fakeSerializerInfoSlice() // [json, protobuf]
+
+	testCases := []struct {
+		name   string
+		header string
+		want   []string // MediaType strings in expected order
+	}{
+		{
+			name:   "empty header defaults to first supported",
+			header: "",
+			want:   []string{"application/json"},
+		},
+		{
+			name:   "single preferred type",
+			header: "application/json",
+			want:   []string{"application/json"},
+		},
+		{
+			name:   "proto then json preserves order",
+			header: "application/vnd.kubernetes.protobuf,application/json",
+			want:   []string{"application/vnd.kubernetes.protobuf", "application/json"},
+		},
+		{
+			name:   "json then proto preserves order",
+			header: "application/json,application/vnd.kubernetes.protobuf",
+			want:   []string{"application/json", "application/vnd.kubernetes.protobuf"},
+		},
+		{
+			name:   "wildcard expands to all supported without duplicates",
+			header: "application/vnd.kubernetes.protobuf,*/*",
+			want:   []string{"application/vnd.kubernetes.protobuf", "application/json"},
+		},
+		{
+			name:   "unsupported returns empty",
+			header: "unrecognized/stuff",
+			want:   nil,
+		},
+		{
+			name:   "quality-weighted order",
+			header: "application/json;q=0.5,application/vnd.kubernetes.protobuf;q=1.0",
+			want:   []string{"application/vnd.kubernetes.protobuf", "application/json"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := NegotiateAllMediaTypeOptions(tc.header, accepted, DefaultEndpointRestrictions)
+			if len(got) != len(tc.want) {
+				t.Fatalf("got %d results, want %d: %+v", len(got), len(tc.want), got)
+			}
+			for i := range got {
+				if got[i].Accepted.MediaType != tc.want[i] {
+					t.Errorf("position %d: got %q, want %q", i, got[i].Accepted.MediaType, tc.want[i])
+				}
+			}
+		})
+	}
+}
+
+// TestNegotiateOutputMediaTypes_NotAcceptable verifies the plural API returns a
+// NotAcceptableError when no clause matches any supported serializer.
+func TestNegotiateOutputMediaTypes_NotAcceptable(t *testing.T) {
+	ns := &fakeNegotiater{serializer: fakeCodec, types: []string{"application/json"}}
+	req := &http.Request{Header: http.Header{"Accept": []string{"text/html"}}}
+	mts, infos, err := NegotiateOutputMediaTypes(req, ns, DefaultEndpointRestrictions)
+	if err == nil {
+		t.Fatalf("expected NotAcceptableError, got nil; mts=%v infos=%v", mts, infos)
+	}
+	s, ok := err.(statusError)
+	if !ok {
+		t.Fatalf("expected statusError, got %T", err)
+	}
+	if s.Status().Code != http.StatusNotAcceptable {
+		t.Errorf("expected 406, got %d", s.Status().Code)
+	}
+}
