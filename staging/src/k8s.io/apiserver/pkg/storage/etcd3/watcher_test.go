@@ -303,7 +303,7 @@ func TestWatchChanSync(t *testing.T) {
 			eventsReceived := 0
 			for event := range w.incomingEventChan {
 				eventsReceived++
-				storagetesting.ExpectContains(t, "incorrect list pods", initList, event.key)
+				storagetesting.ExpectContains(t, "incorrect list pods", initList, string(event.key))
 			}
 
 			if eventsReceived != testCase.expectEventCount {
